@@ -1,0 +1,1 @@
+{ "name": "Comanda – Postos Pichilau", "short_name": "Comanda", "start_url": "./", "display": "standalone", "background_color": "#F1EEF5", "theme_color": "#4A1B6D", "icons": [{ "src": "icone.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }] }
