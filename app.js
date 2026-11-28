@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.9.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.10.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -165,10 +165,12 @@ function sair(expirou) {
 
 /* ============ ESTRUTURA ============ */
 function V(html) { $('#v').innerHTML = html; window.scrollTo(0, 0); }
+/** Líder e gerente também abastecem (com o cartão do frentista) e fazem comanda. */
+function fazComanda() { const p = (S.user || {}).Perfil; return p === 'FRENTISTA' || ((p === 'LIDER' || p === 'GERENTE') && !(S.posto && S.posto.LiderComanda === false)); }
 function abas() {
   const p = (S.user || {}).Perfil;
   if (p === 'FRENTISTA') { const n = (S.posto && S.posto.MaxRascunhos) || 2; return Array.from({ length: n }, (_, i) => ['c' + (i + 1), '📝', n > 2 ? 'Cmd ' + (i + 1) : 'Comanda ' + (i + 1)]).concat([['status', '📋', 'Status'], ['chat', '💬', 'Chat']]); }
-  const l = [['fila', '🧾', 'Comandas'], ['chat', '💬', 'Chat']];
+  const l = [['fila', '🧾', 'Comandas']].concat(fazComanda() ? [['c1', '📝', 'Fazer'], ['status', '📋', 'Minhas']] : []).concat([['chat', '💬', 'Chat']]);
   if (nivel() >= 3) l.push(['precos', '💲', 'Preços']);
   if (nivel() >= 3) l.push(['painel', '📊', 'Painel']);
   if (nivel() >= 3) l.push(['ajustes', '⚙️', 'Ajustes']);
@@ -298,7 +300,7 @@ async function iniciar() {
   catch (e) { S.produtos = ls('cmd_prod_' + (S.posto || {}).Codigo) || []; indexarProdutos(); toast(e.message, 'erro'); }
   montarTopo();
   iniciarVigia();
-  if (S.user.Perfil === 'FRENTISTA') { const k = await perguntarRascunho(); if (k) return ir(k); }
+  if (fazComanda()) { const k = await perguntarRascunho(); if (k && abas().some(a => a[0] === k)) return ir(k); }
   ir(ls('cmd_tela_' + S.user.Login) && abas().some(a => a[0] === ls('cmd_tela_' + S.user.Login)) ? ls('cmd_tela_' + S.user.Login) : abas()[0][0]);
 }
 
@@ -778,6 +780,7 @@ function ajPosto() {
     <div class="campo"><label for="aRas">Comandas em montagem por frentista</label>${sel('aRas', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], p.MaxRascunhos)}</div>
     <div class="campo"><label for="aPv">Preço do produto vale por (horas)</label><input id="aPv" inputmode="numeric" value="${esc(p.PrecoValidadeHoras)}"></div>
     <div class="campo"><label for="aModoC">Como o frentista preenche</label>${sel('aModoC', [['AMBOS', 'Ele escolhe (foto ou manual)'], ['FOTO', 'Sempre via foto'], ['MANUAL', 'Sempre manual']], p.ModoComanda)}</div>
+    <div class="campo"><label for="aLc">Líder e gerente fazem comanda</label>${sel('aLc', [['SIM', 'Sim (abastecem com cartão do frentista)'], ['NAO', 'Não']], p.LiderComanda === false ? 'NAO' : 'SIM')}</div>
     <div class="campo"><label for="aCup">Nº do cupom ao concluir</label>${sel('aCup', [['NAO', 'Opcional'], ['SIM', 'Obrigatório']], p.CupomObrigatorio ? 'SIM' : 'NAO')}</div>
     <div class="campo"><label for="aTol">Tolerância da escala (min)</label><input id="aTol" inputmode="numeric" value="${esc(p.ToleranciaEscalaMin)}"></div>
   </div></div>
@@ -806,7 +809,7 @@ function ajPosto() {
   $('#aSalvar').onclick = e => ocupado(e.currentTarget, async () => {
     const BicosCad = $$('#bTb tr').map(tr => { const o = {}; $$('[data-b]', tr).forEach(x => { o[x.dataset.b] = x.type === 'checkbox' ? x.checked : x.value.trim(); }); return o; }).filter(b => b.bico);
     const semMotivo = BicosCad.find(b => b.lacrado && !b.motivo); if (semMotivo) throw new Error('Informe o motivo do bico ' + semMotivo.bico + ' lacrado.');
-    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value, ModoComanda: $('#aModoC').value,
+    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value, ModoComanda: $('#aModoC').value, LiderComanda: $('#aLc').value,
       ImprimirModo: $('#aModo').value, ImprimirDestino: $('#aDest').value, ImpressaoFormato: $('#aFmt').value, AgenteNome: $('#aAg').value, TrocaPosto: $('#aTr').value, LinkCaptacao: $('#aLk').value.trim(), PerguntasCaptacao: $('#aPg').value };
     if ($('#aTm').value.trim()) dados.TeamsCaptacao = $('#aTm').value.trim();
     const j = await api('salvarPosto', { dados });
@@ -1005,11 +1008,11 @@ async function vigiar(primeira) {
   if (nivel() >= 2 && V0.ultEnv !== null && j.ultimaEnviada && j.ultimaEnviada !== V0.ultEnv && j.enviadas >= (V0.enviadas || 0)) avisar('Nova comanda', j.enviadas + ' aguardando', 'Comanda');
   V0.ultEnv = j.ultimaEnviada; V0.enviadas = j.enviadas;
   if (V0.mudou !== null && j.mudou !== V0.mudou) {
-    if (S.user.Perfil === 'FRENTISTA') await mudancasFrentista();
+    if (fazComanda()) await mudancasFrentista();
     const digitando = document.querySelector('.modal-fundo') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
     if (!digitando) { if (S.tela === 'status') telaStatus().catch(() => {}); if (S.tela === 'fila') telaFila(true, true).catch(() => {}); if (S.tela === 'painel') telaPainel().catch(() => {}); }
   }
-  if (S.user.Perfil === 'FRENTISTA' && V0.status === null) await mudancasFrentista(true);
+  if (fazComanda() && V0.status === null) await mudancasFrentista(true);
   V0.mudou = j.mudou;
   if (S.tela === 'chat' && j.ultimaMsg && !primeira && !(document.activeElement && document.activeElement.id === 'mTx')) telaChat().catch(() => {});
 }
@@ -1149,7 +1152,7 @@ function opcoesVendedor(sel, incluirEu = true) {
   const outros = S.equipe.filter(x => x.Login !== S.user.Login);
   const pl = outros.filter(x => x.Perfil === 'FRENTISTA' && emPlantao(x)), resto = outros.filter(x => !pl.includes(x));
   const op = x => `<option value="${esc(x.Login)}"${x.Login === sel ? ' selected' : ''}>${esc(x.Nome)}</option>`;
-  return (incluirEu ? `<option value="">Minha venda</option>` : '') + (pl.length ? `<optgroup label="No meu plantão">${pl.map(op).join('')}</optgroup>` : '') + (resto.length ? `<optgroup label="Demais">${resto.map(op).join('')}</optgroup>` : '');
+  return (incluirEu ? `<option value="">${S.user.Perfil === 'FRENTISTA' ? 'Minha venda' : 'Minha venda (meu cartão)'}</option>` : '') + (pl.length ? `<optgroup label="No meu plantão">${pl.map(op).join('')}</optgroup>` : '') + (resto.length ? `<optgroup label="Demais">${resto.map(op).join('')}</optgroup>` : '');
 }
 /** Dividir: escolhe o outro vendedor e a quantidade dele; o restante fica com quem fez a comanda. */
 function dividirVenda(total, unidade) {

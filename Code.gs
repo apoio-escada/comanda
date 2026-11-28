@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.8.0';
+const VERSAO_SERVIDOR = '1.8.1';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -12,7 +12,7 @@ const LINHAS_RECENTES = 4000; // comandas/mensagens lidas por clique (as mais no
 const ABAS = {
   Config: ['Chave', 'Valor'],
   Postos: ['Codigo', 'Nome', 'Ativo', 'Bicos', 'BicosArla', 'AlertaAmareloMin', 'AlertaVermelhoMin', 'ImprimirModo', 'ImprimirDestino', 'AgenteNome', 'TrocaPosto',
-    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda', 'ParciaisPosto', 'EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente'],
+    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda', 'ParciaisPosto', 'EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente', 'LiderComanda'],
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas', 'Escalas', 'Email', 'Origem'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
   Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario', 'Fotos', 'Donos'],
@@ -420,7 +420,7 @@ function pubPosto_(p) {
     MaxRascunhos: Math.min(4, Math.max(1, +p.MaxRascunhos || 2)), LinkCaptacao: p.LinkCaptacao || '', TemTeamsCaptacao: !!p.TeamsCaptacao,
     PerguntasCaptacao: String(p.PerguntasCaptacao || PERGUNTAS_PADRAO).split(/\n+/).map(x => x.trim()).filter(Boolean),
     CupomObrigatorio: p.CupomObrigatorio === 'SIM', Precos: Array.isArray(p.Precos) ? p.Precos : jp_(p.Precos, []), PrecosEm: p.PrecosEm || '', PrecosPor: p.PrecosPor || '',
-    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || '', ModoComanda: ['FOTO', 'MANUAL'].indexOf(p.ModoComanda) >= 0 ? p.ModoComanda : 'AMBOS'
+    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || '', ModoComanda: ['FOTO', 'MANUAL'].indexOf(p.ModoComanda) >= 0 ? p.ModoComanda : 'AMBOS', LiderComanda: p.LiderComanda !== 'NAO'
   };
 }
 function doPosto_(lista, cod) { return String(lista || '').trim() === '' || String(lista).split(',').map(s => s.trim()).indexOf(cod) >= 0 || String(lista).trim() === '*'; }
@@ -780,7 +780,7 @@ function adicionarItens_(u, posto, req) {
     if (u.Perfil === 'FRENTISTA' && !ehDono_(c, u)) return { erro: 'Esta comanda não é sua.' };
     if (c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA') return { erro: 'Comanda já ' + c.Status.toLowerCase() + '.' };
     const eq = {}; ler_('Usuarios').forEach(x => { eq[x.Login] = x.Nome; });
-    const vend = u.Perfil === 'FRENTISTA' ? u.Login : '';
+    const vend = u.Perfil === 'FRENTISTA' || ehDono_(c, u) ? u.Login : '';
     it.ab.forEach(a => { a.vendedor = a.vendedor || vend || c.Frentista; a.vendedorNome = eq[a.vendedor] || a.vendedor; });
     it.pr.forEach(p => { p.vendedor = p.vendedor || vend || c.Frentista; p.vendedorNome = eq[p.vendedor] || p.vendedor; });
     const ag = agora_();
@@ -1005,6 +1005,7 @@ function salvarPosto_(u, posto, req) {
     if (['RESUMIDA', 'COMPLETA'].indexOf(d.ImpressaoFormato) >= 0) p.ImpressaoFormato = d.ImpressaoFormato;
     if (['AMBOS', 'BIPE', 'FALA', 'NAO'].indexOf(d.SomAviso) >= 0) p.SomAviso = d.SomAviso;
     if (['FOTO', 'MANUAL', 'AMBOS'].indexOf(d.ModoComanda) >= 0) p.ModoComanda = d.ModoComanda;
+    if ('LiderComanda' in d) p.LiderComanda = d.LiderComanda === 'NAO' ? 'NAO' : 'SIM';
     if ('CupomObrigatorio' in d) p.CupomObrigatorio = d.CupomObrigatorio === 'SIM' ? 'SIM' : 'NAO';
     if (['NAO', 'AO_ENVIAR', 'AO_ABRIR'].indexOf(d.ImprimirModo) >= 0) p.ImprimirModo = d.ImprimirModo;
     if (['CAIXA', 'AGENTE'].indexOf(d.ImprimirDestino) >= 0) p.ImprimirDestino = d.ImprimirDestino;
