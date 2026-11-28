@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.1.0';
+const VERSAO_SERVIDOR = '1.2.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -16,7 +16,7 @@ const ABAS = {
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
   Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario'],
-  Mensagens: ['Id', 'Posto', 'Data', 'De', 'DeNome', 'DePerfil', 'Para', 'ComandaId', 'ComandaNum', 'Texto', 'LidoPor'],
+  Mensagens: ['Id', 'Posto', 'Data', 'De', 'DeNome', 'DePerfil', 'Para', 'ComandaId', 'ComandaNum', 'Texto', 'LidoPor', 'Participantes'],
   Clientes: ['Codigo', 'Nome', 'Empresa', 'Placas', 'ObsImprimir', 'ObsInterna', 'Postos', 'AtualizadoEm'],
   Produtos: ['Codigo', 'Nome', 'Barras', 'Grupo', 'Postos', 'Preco', 'PrecoEm'],
   Captacoes: ['Id', 'Posto', 'Data', 'Placa', 'Empresa', 'Motorista', 'ComandaId', 'Respostas', 'Usuario', 'Teams'],
@@ -389,7 +389,7 @@ function obsExtra_(u, posto, req) {
     const ag = agora_();
     const para = /^(TODOS|CAIXA|LIDER|LIDER_CAIXA|LIDER_PISTA|GERENTE)$/.test(String(req.para || '')) ? req.para : '';
     c.ObsExtras.push({ h: ag, u: u.Nome, t, para });
-    if (para) novaMensagem_(u, posto.Codigo, para, 'Obs. na comanda #' + c.Numero + (c.Placa ? ' (' + c.Placa + ')' : '') + ': ' + t, c);
+    if (para) novaMensagem_(u, posto.Codigo, para === 'TODOS' ? 'LIDER' : para, 'Obs. na comanda #' + c.Numero + (c.Placa ? ' (' + c.Placa + ')' : '') + ': ' + t, c);
     c.Historico.push({ h: ag, u: u.Nome, e: 'Obs. extra' });
     c.AtualizadoEm = ag;
     gravar_('Comandas', c);
@@ -517,7 +517,7 @@ function pendente_(u, posto, req) {
     if (!c.CaixaLogin) { c.CaixaLogin = u.Login; c.CaixaNome = u.Nome; c.AtendimentoEm = c.AtendimentoEm || ag; }
     c.Historico.push({ h: ag, u: u.Nome, e: 'Pendente', t });
   });
-  if (r.ok) novaMensagem_(u, posto.Codigo, 'TODOS', 'Comanda #' + r.comanda.Numero + ' (' + (r.comanda.Placa || r.comanda.Empresa || 'sem placa') + ') virou PENDÊNCIA: ' + t, r.comanda);
+  if (r.ok) comTrava_(() => novaMensagem_(u, posto.Codigo, 'COMANDA', 'Comanda #' + r.comanda.Numero + ' (' + (r.comanda.Placa || r.comanda.Empresa || 'sem placa') + ') virou PENDÊNCIA: ' + t, r.comanda));
   return r;
 }
 function reabrir_(u, posto, req) {
@@ -580,13 +580,21 @@ function enfileirarAgente_(c, posto, u) {
 function alturaMm_(c) { return 70 + 6 * ((c.Abastecimentos || []).length + (c.Arla || []).length + 2 * (c.Produtos || []).length) + (c.Obs ? 14 : 0); }
 
 /* ================= MENSAGENS ================= */
+/**
+ * Quem vê cada mensagem:
+ * - Conversa de comanda (Para = COMANDA): quem participa (dono da comanda, caixa que atendeu, quem escreveu), líder de pista, gerente e admin.
+ * - Chat por fora: quem enviou, o destinatário escolhido (pessoa ou grupo) e "Todos".
+ */
 function visivel_(m, u) {
   if (m.De === u.Login) return true;
-  if (m.Para === 'U:' + u.Login) return true;
-  if (m.Para === 'TODOS') return true;
-  if (u.Perfil === 'FRENTISTA') return false;
-  if (NIVEL[u.Perfil] >= 3) return true; // líder, gerente e admin acompanham tudo do posto
-  return m.Para === u.Perfil;
+  if (m.Para === 'COMANDA') return String(m.Participantes).split(',').indexOf(u.Login) >= 0 || (u.Perfil === 'LIDER' && u.Funcao !== 'CAIXA') || NIVEL[u.Perfil] >= 4;
+  if (m.Para === 'U:' + u.Login || m.Para === 'TODOS') return true;
+  if (m.Para === 'CAIXA') return u.Perfil === 'CAIXA';
+  if (m.Para === 'LIDER') return u.Perfil === 'LIDER';
+  if (m.Para === 'LIDER_CAIXA') return u.Perfil === 'LIDER' && u.Funcao !== 'PISTA';
+  if (m.Para === 'LIDER_PISTA') return u.Perfil === 'LIDER' && u.Funcao !== 'CAIXA';
+  if (m.Para === 'GERENTE') return NIVEL[u.Perfil] >= 4;
+  return false;
 }
 /** Consulta leve a cada minuto: mensagens novas e mudanças nas comandas. */
 function novidades_(u, posto) {
@@ -616,11 +624,18 @@ function enviarMensagem_(u, posto, req) {
   if (!/^(TODOS|CAIXA|LIDER|LIDER_CAIXA|LIDER_PISTA|GERENTE|U:[\w.\-]+)$/.test(para)) return { erro: 'Destino inválido.' };
   let c = null;
   if (req.comandaId) { c = acharComanda_(req.comandaId); if (c && c.Posto !== posto.Codigo) c = null; }
-  comTrava_(() => novaMensagem_(u, posto.Codigo, para, t, c));
+  if (c && u.Perfil === 'FRENTISTA' && c.Frentista !== u.Login) return { erro: 'Esta comanda não é sua.' };
+  comTrava_(() => novaMensagem_(u, posto.Codigo, c ? 'COMANDA' : para, t, c));
   return mensagens_(u, posto, req);
 }
 function novaMensagem_(u, postoCod, para, texto, c) {
-  gravar_('Mensagens', { Id: uuid_(), Posto: postoCod, Data: agora_(), De: u.Login, DeNome: u.Nome, DePerfil: u.Perfil, Para: para, ComandaId: c ? c.Id : '', ComandaNum: c ? c.Numero : '', Texto: texto, LidoPor: u.Login });
+  let part = '';
+  if (para === 'COMANDA' && c) {
+    const p = {}; [c.Frentista, c.CaixaLogin, u.Login].filter(Boolean).forEach(x => { p[x] = 1; });
+    ler_('Mensagens', 600).filter(m => m.ComandaId === c.Id && m.Para === 'COMANDA').forEach(m => String(m.Participantes).split(',').concat([m.De]).filter(Boolean).forEach(x => { p[x] = 1; }));
+    part = Object.keys(p).join(',');
+  }
+  gravar_('Mensagens', { Id: uuid_(), Posto: postoCod, Data: agora_(), De: u.Login, DeNome: u.Nome, DePerfil: u.Perfil, Para: para, ComandaId: c ? c.Id : '', ComandaNum: c ? c.Numero : '', Texto: texto, LidoPor: u.Login, Participantes: part });
 }
 
 /* ================= LÍDER / GERENTE ================= */

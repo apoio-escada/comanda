@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.1.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.2.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -533,11 +533,11 @@ function desenharDetalhe(c, ocupada) {
   $('#dImpr').onclick = e => ocupado(e.currentTarget, () => imprimirComanda(id, false));
   $('#dMsg').onclick = () => { S.chatComanda = c; ir('chat'); };
 }
-const NOME_PARA = { TODOS: 'Todos', CAIXA: 'Caixas', LIDER: 'Líderes', LIDER_CAIXA: 'Líder de caixa', LIDER_PISTA: 'Líder de pista', GERENTE: 'Gerente' };
+const NOME_PARA = { COMANDA: 'conversa da comanda', TODOS: 'Todos', CAIXA: 'Caixas', LIDER: 'Líderes', LIDER_CAIXA: 'Líder de caixa', LIDER_PISTA: 'Líder de pista', GERENTE: 'Gerente' };
 function obsComanda(c) {
   const m = abrirModal('Observação na comanda ' + nCmd(c.Numero), `<div class="campo"><label for="obT">Observação</label><textarea id="obT" rows="3" placeholder="Ex.: cliente perguntou por desconto para a frota"></textarea></div>
     ${temVoz() ? '<button class="btn btn-peq" id="obMic" type="button">🎤 Falar</button>' : ''}
-    <div class="campo"><label for="obP">Avisar no chat</label><select id="obP"><option value="">Ninguém (só registrar)</option><option value="LIDER_CAIXA">Líder de caixa</option><option value="LIDER_PISTA">Líder de pista</option><option value="GERENTE">Gerente</option><option value="TODOS">Todos</option></select></div>
+    <div class="campo"><label for="obP">Avisar no chat</label><select id="obP"><option value="">Ninguém (só registrar)</option><option value="LIDER_CAIXA">Líder de caixa</option><option value="LIDER_PISTA">Líder de pista</option><option value="GERENTE">Gerente</option><option value="LIDER">Líderes (todos)</option></select></div>
     <label class="check"><input type="checkbox" id="obCap"> É uma possível captação de cliente (abrir ficha de captação)</label>
     <div class="botoes fim"><button class="btn btn-oleo" id="obOk">Salvar</button></div>`);
   if ($('#obMic', m.el)) $('#obMic', m.el).onclick = () => ditar($('#obT', m.el), $('#obMic', m.el));
@@ -601,17 +601,18 @@ async function telaChat() {
   V(`<div class="cab"><h1>Chat</h1><button class="btn btn-peq" id="mAt">↻ Atualizar</button></div>
     <div class="chat" id="chatL">${j.lista.length ? j.lista.map(m => `<div class="msg ${m.Minha ? 'minha' : ''} ${m.Nova ? 'nova' : ''}"><div class="msg-cab"><b>${esc(m.Minha ? 'Você' : m.DeNome)}</b> <span class="suave">${esc(NOME_PERFIL[m.DePerfil] || '')} → ${esc(nomePara(m.Para))}</span> <span class="suave">${dataBR(m.Data) !== dataBR(new Date(agoraMs()).toISOString()) ? dataBR(m.Data) + ' ' : ''}${hora(m.Data)}</span></div>
       ${m.ComandaNum ? `<span class="selo azul">comanda ${nCmd(m.ComandaNum)}</span> ` : ''}${esc(m.Texto)}
-      ${!m.Minha ? `<button class="btn-link peq" data-resp="${esc(m.De)}" data-nome="${esc(m.DeNome)}">Responder</button>` : ''}</div>`).join('') : '<p class="vazio">Nenhuma mensagem.</p>'}</div>
+      ${!m.Minha ? (m.ComandaId && m.Para === 'COMANDA' ? `<button class="btn-link peq" data-respc="${esc(m.ComandaId)}" data-num="${esc(m.ComandaNum)}">Responder na comanda</button>` : `<button class="btn-link peq" data-resp="${esc(m.De)}" data-nome="${esc(m.DeNome)}">Responder</button>`) : ''}</div>`).join('') : '<p class="vazio">Nenhuma mensagem.</p>'}</div>
     <div class="bloco compor">
-      <div class="dupla"><label>Para<select id="mPara"><option value="CAIXA">Caixas</option><option value="LIDER_CAIXA">Líder de caixa</option><option value="LIDER_PISTA">Líder de pista</option><option value="LIDER">Líderes (todos)</option><option value="GERENTE">Gerente</option><option value="TODOS">Todos</option>${pessoas.map(p => `<option value="U:${esc(p.Login)}">${esc(p.Nome)} (${esc(NOME_PERFIL[p.Perfil])})</option>`).join('')}</select></label>
-      ${ck ? `<label>Sobre<span class="selo azul">comanda ${nCmd(ck.Numero)} <button class="btn-link" id="mTiraC" aria-label="Tirar comanda">×</button></span></label>` : ''}</div>
+      ${ck ? `<p class="peq"><span class="selo azul">comanda ${nCmd(ck.Numero)}</span> <button class="btn-link" id="mTiraC">tirar</button><br>Vai só para o frentista dono da comanda e quem atendeu; o líder de pista acompanha.</p>` : ''}
+      <div class="dupla${ck ? ' oculto' : ''}"><label>Para<select id="mPara"><option value="CAIXA">Caixas</option><option value="LIDER_CAIXA">Líder de caixa</option><option value="LIDER_PISTA">Líder de pista</option><option value="LIDER">Líderes (todos)</option><option value="GERENTE">Gerente</option><option value="TODOS">Todos</option>${pessoas.map(p => `<option value="U:${esc(p.Login)}">${esc(p.Nome)} (${esc(NOME_PERFIL[p.Perfil])})</option>`).join('')}</select></label>
+</div>
       <textarea id="mTx" rows="2" placeholder="Escreva a mensagem"></textarea>
       <div class="botoes">${temVoz() ? '<button class="btn btn-peq" id="mMic" type="button">🎤 Falar</button>' : ''}<span class="cresce"></span><button class="btn btn-oleo" id="mEnv">Enviar</button></div></div>`);
   const L = $('#chatL'); L.scrollTop = L.scrollHeight;
-  if (S.user.Perfil !== 'FRENTISTA' && ck && ck.Frentista) $('#mPara').value = 'U:' + ck.Frentista;
   $('#mAt').onclick = () => telaChat();
   if ($('#mTiraC')) $('#mTiraC').onclick = () => { S.chatComanda = null; telaChat(); };
   if ($('#mMic')) $('#mMic').onclick = () => ditar($('#mTx'), $('#mMic'));
+  $$('[data-respc]').forEach(b => { b.onclick = () => { S.chatComanda = { Id: b.dataset.respc, Numero: b.dataset.num }; telaChat(); }; });
   $$('[data-resp]').forEach(b => { b.onclick = () => { const sel = $('#mPara'); if (!$$('option', sel).some(o => o.value === 'U:' + b.dataset.resp)) sel.insertAdjacentHTML('beforeend', `<option value="U:${esc(b.dataset.resp)}">${esc(b.dataset.nome)}</option>`); sel.value = 'U:' + b.dataset.resp; $('#mTx').focus(); }; });
   $('#mEnv').onclick = e => ocupado(e.currentTarget, async () => {
     const t = $('#mTx').value.trim(); if (!t) throw new Error('Escreva a mensagem.');
