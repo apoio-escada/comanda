@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.4.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.5.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -479,14 +479,14 @@ function desenharFila() {
 async function abrirComanda(id, op) {
   $('#det').innerHTML = '<p class="vazio">Abrindo…</p>';
   document.body.classList.add('vendo-det');
-  const j = await api('abrir', { id, ...op });
+  const ci = cfgImpr(); const j = await api('abrir', { id, ...op, impDestino: ci.destino === 'POSTO' ? '' : ci.destino, impAgente: ci.agente || '', impImpressora: ci.impressora || '', impFormato: ci.formato === 'POSTO' ? '' : ci.formato });
   S.atual = j.comanda;
   if (j.ocupada && !op.assumir) { desenharDetalhe(j.comanda, j.ocupada); return; }
   const i = S.lista.findIndex(c => c.Id === id); if (i >= 0) Object.assign(S.lista[i], { Status: j.comanda.Status, CaixaNome: j.comanda.CaixaNome, Impressa: j.comanda.Impressa });
   desenharFila();
   desenharDetalhe(j.comanda);
   if (j.impressao) toast(j.impressao.ok ? j.impressao.msg : j.impressao.erro, j.impressao.ok ? '' : 'erro');
-  if (j.imprimirAgora) imprimirComanda(j.comanda.Id, true).catch(e => toast(e.message, 'erro'));
+  if (j.imprimirAgora && j.html) imprimirNoNavegador(j.html, j.comanda.Id, true);
 }
 function desenharDetalhe(c, ocupada) {
   const cli = c.Cliente, ab = ABERTOS.includes(c.Status), sug = c.Sugestao;
@@ -562,19 +562,24 @@ async function imprimirComanda(id, auto) {
   const c = cfgImpr(), p = S.posto;
   const destino = c.destino === 'POSTO' ? p.ImprimirDestino : c.destino;
   const formato = c.formato === 'POSTO' ? p.ImpressaoFormato : c.formato;
-  const j = await api('imprimir', { id, destino, formato });
+  const j = await api('imprimir', { id, destino, formato, agente: c.agente || '', impressora: c.impressora || '' });
   if (j.agente) { toast(j.msg); if (S.tela === 'fila') telaFila(true, true); return; }
   imprimirNoNavegador(j.html, id, auto);
 }
-function configurarImpressao() {
+async function configurarImpressao() {
   const c = cfgImpr(), p = S.posto;
-  const m = abrirModal('Impressão neste computador', `<p class="suave peq">Vale só para este aparelho. "Padrão do posto" segue o que o gerente definiu (${p.ImprimirDestino === 'AGENTE' ? 'agente' : 'impressora do computador'}, ${p.ImpressaoFormato === 'COMPLETA' ? 'completa' : 'resumida'}).</p>
-    <div class="campo"><label for="ciD">Onde imprimir</label><select id="ciD"><option value="POSTO">Padrão do posto</option><option value="CAIXA">Impressora deste computador (escolho no Chrome)</option><option value="AGENTE">Agente impressor do balcão</option></select></div>
+  let ags = []; try { ags = (await api('agentes')).lista || []; } catch (e) { }
+  const m = abrirModal('Impressão neste computador', `<p class="suave peq">Vale só para este aparelho. "Padrão do posto": ${p.ImprimirDestino === 'AGENTE' ? 'agente' : 'impressora do computador'}, ${p.ImpressaoFormato === 'COMPLETA' ? 'completa' : 'resumida'}.</p>
+    <div class="campo"><label for="ciD">Onde imprimir</label><select id="ciD"><option value="POSTO">Padrão do posto</option><option value="CAIXA">Navegador deste computador (janela do Chrome)</option><option value="AGENTE">Agente impressor (sem janela)</option></select></div>
+    <div id="ciAg"><div class="campo"><label for="ciA">Agente</label><select id="ciA"><option value="">Qualquer agente ligado</option>${ags.map(a => `<option value="${esc(a.Nome)}"${a.Nome === c.agente ? ' selected' : ''}>${a.online ? '🟢' : '⚪'} ${esc(a.Nome)}</option>`).join('')}</select></div>
+    <div class="campo"><label for="ciI">Impressora</label><select id="ciI"></select></div>${ags.length ? '' : '<p class="aviso-am peq">Nenhum agente instalado neste posto. Gerente/líder: Ajustes › Agente impressor.</p>'}</div>
     <div class="campo"><label for="ciF">Modelo</label><select id="ciF"><option value="POSTO">Padrão do posto</option><option value="RESUMIDA">Resumida (bico, litros, placa, frentista, produtos com código)</option><option value="COMPLETA">Completa</option></select></div>
-    <p class="suave peq">Para sair direto na térmica sem a janela de impressão: deixe a térmica como padrão do Windows e abra o Chrome com a opção --kiosk-printing.</p>
     <div class="botoes fim"><button class="btn btn-oleo" id="ciOk">Salvar</button></div>`);
-  $('#ciD', m.el).value = c.destino; $('#ciF', m.el).value = c.formato;
-  $('#ciOk', m.el).onclick = () => { ls('cmd_impressao', { destino: $('#ciD', m.el).value, formato: $('#ciF', m.el).value }); m.fechar(); toast('Impressão salva neste computador.'); };
+  const imps = () => { const a = ags.find(x => x.Nome === $('#ciA', m.el).value) || ags.find(x => x.online) || ags[0]; const l = a ? a.Impressoras : []; $('#ciI', m.el).innerHTML = `<option value="">Impressora padrão do agente${a && a.Padrao ? ' (' + esc(a.Padrao) + ')' : ''}</option>` + l.map(n => `<option${n === c.impressora ? ' selected' : ''}>${esc(n)}</option>`).join(''); };
+  const ver = () => { $('#ciAg', m.el).classList.toggle('oculto', !($('#ciD', m.el).value === 'AGENTE' || ($('#ciD', m.el).value === 'POSTO' && p.ImprimirDestino === 'AGENTE'))); };
+  $('#ciD', m.el).value = c.destino; $('#ciF', m.el).value = c.formato; imps(); ver();
+  $('#ciD', m.el).onchange = ver; $('#ciA', m.el).onchange = imps;
+  $('#ciOk', m.el).onclick = () => { ls('cmd_impressao', { destino: $('#ciD', m.el).value, formato: $('#ciF', m.el).value, agente: $('#ciA', m.el).value, impressora: $('#ciI', m.el).value }); m.fechar(); toast('Impressão salva neste computador.'); };
 }
 function escolher(titulo, ops) {
   return new Promise(res => {
@@ -659,10 +664,10 @@ async function telaAjustes(aba) {
   ls('cmd_tela_' + S.user.Login, 'ajustes');
   aba = aba || S.abaAjustes || 'posto';
   S.abaAjustes = aba;
-  const A = [['posto', 'Posto', 3], ['usuarios', 'Usuários', 3], ['clientes', 'Clientes', 3], ['produtos', 'Produtos', 3]].filter(x => nivel() >= x[2]);
+  const A = [['posto', 'Posto', 3], ['agente', 'Agente impressor', 3], ['usuarios', 'Usuários', 3], ['clientes', 'Clientes', 3], ['produtos', 'Produtos', 3]].filter(x => nivel() >= x[2]);
   V(`<div class="cab"><h1>Ajustes</h1></div><div class="abas">${A.map(([k, n]) => `<button data-a="${k}" class="${k === aba ? 'ativo' : ''}">${n}</button>`).join('')}</div><div id="aj"><p class="vazio">Carregando…</p></div>`);
   $$('[data-a]').forEach(b => { b.onclick = () => telaAjustes(b.dataset.a); });
-  await ({ posto: ajPosto, usuarios: ajUsuarios, clientes: ajClientes, produtos: ajProdutos }[aba])();
+  await ({ agente: ajAgente, posto: ajPosto, usuarios: ajUsuarios, clientes: ajClientes, produtos: ajProdutos }[aba])();
 }
 function ajPosto() {
   const p = S.posto;
@@ -720,6 +725,35 @@ function ajPosto() {
     const nome = await perguntarTexto('Novo posto', 'Nome do posto', { area: false, botao: 'Criar posto' }); if (!nome) return;
     try { const j = await api('novoPosto', { codigo: cod, nome }); S.postos = j.postos; salvarSessao(); montarTopo(); toast('Posto criado. Escolha-o no topo para configurar.'); } catch (e) { toast(e.message, 'erro'); }
   };
+}
+async function ajAgente() {
+  const [a, k] = await Promise.all([api('agentes'), api('chaveAgente')]);
+  $('#aj').innerHTML = `<div class="bloco"><h2>Agente impressor (único para todos os apps)</h2>
+    <p class="peq">Programa que fica <b>oculto</b> no computador ligado à impressora (caixa, balcão). Ele imprime o que os apps mandarem para este posto, sem abrir janela.</p>
+    <ol class="peq"><li>No computador da impressora, toque em <b>Baixar instalador</b> e dê um nome (ex.: CAIXA1).</li><li>Abra o arquivo <b>INSTALAR-AGENTE.bat</b> (se o Windows avisar, "Mais informações › Executar assim mesmo").</li><li>Pronto: ele inicia sozinho com o Windows. Aparece aqui como 🟢 com as impressoras.</li></ol>
+    <div class="botoes"><button class="btn btn-oleo" id="agBaixar">⬇️ Baixar instalador</button>${nivel() >= 4 ? '<button class="btn" id="agNova">Gerar chave nova</button>' : ''}</div></div>
+    <div class="bloco"><h2>Agentes deste posto</h2>${a.lista.length ? `<table class="tab"><thead><tr><th>Agente</th><th>Situação</th><th>Impressoras</th><th>Versão</th></tr></thead><tbody>${a.lista.map(x => `<tr><td><b>${esc(x.Nome)}</b></td><td>${x.online ? '<span class="selo ok">ligado</span>' : `<span class="selo">desligado</span><br><span class="peq suave">último sinal ${dataBR(x.UltimoSinal).slice(0, 5)} ${hora(x.UltimoSinal)}</span>`}</td><td class="peq">${x.Impressoras.map(n => esc(n) + (n === x.Padrao ? ' <b>(padrão)</b>' : '')).join('<br>')}</td><td class="peq">${esc(x.Versao)}</td></tr>`).join('')}</tbody></table>` : '<p class="vazio">Nenhum agente instalado ainda.</p>'}
+    <p class="suave peq">Cada computador escolhe agente e impressora em Conta › Impressão neste computador. Outros apps (Troca de Óleo, Banho, Parciais) usam a ação <code>imprimirExterno</code> deste servidor com a chave de app.</p></div>`;
+  $('#agBaixar').onclick = async () => {
+    const nome = await perguntarTexto('Nome deste agente', 'Ex.: CAIXA1, BALCAO, TROCA-OLEO', { area: false, botao: 'Baixar', valor: 'CAIXA1' }); if (!nome) return;
+    const N = nome.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30) || 'AGENTE';
+    const site = new URL('agente/', location.href).href.replace(/\/$/, '');
+    const L = [
+      '@echo off', 'chcp 65001 >nul', 'title Instalar agente impressor - Postos Pichilau', 'set "DEST=C:\\AgentePichilau"', `set "SITE=${site}"`,
+      'echo Instalando o agente impressor (' + N + ') em %DEST% ...', 'mkdir "%DEST%" 2>nul',
+      'if exist "%DEST%\\agente.pid" powershell -NoProfile -Command "try{Stop-Process -Id (Get-Content \'%DEST%\\agente.pid\') -Force}catch{}"',
+      'where node >nul 2>nul || if not exist "C:\\Program Files\\nodejs\\node.exe" (echo Instalando Node.js... & winget install -e --id OpenJS.NodeJS.LTS --silent --accept-source-agreements --accept-package-agreements)',
+      'powershell -NoProfile -Command "$ProgressPreference=\'SilentlyContinue\'; Invoke-WebRequest \'%SITE%/agente.js?x=%RANDOM%\' -OutFile \'%DEST%\\agente.js\'; Invoke-WebRequest \'%SITE%/iniciar-oculto.vbs?x=%RANDOM%\' -OutFile \'%DEST%\\iniciar-oculto.vbs\'"',
+      'if not exist "%DEST%\\SumatraPDF.exe" if exist "C:\\AgenteImpressor\\SumatraPDF.exe" copy /y "C:\\AgenteImpressor\\SumatraPDF.exe" "%DEST%\\SumatraPDF.exe" >nul',
+      'if not exist "%DEST%\\SumatraPDF.exe" (echo Baixando SumatraPDF... & powershell -NoProfile -Command "$ProgressPreference=\'SilentlyContinue\'; Invoke-WebRequest \'https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.exe\' -OutFile \'%DEST%\\SumatraPDF.exe\'")',
+      `powershell -NoProfile -Command "$c=@{servidor='${CFG.SERVIDOR}';chave='${k.chave}';posto='${S.posto.Codigo}';nome='${N}';intervaloSeg=4}; [IO.File]::WriteAllText('%DEST%\\config.json', ($c|ConvertTo-Json))"`,
+      'powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath(\'Startup\')+\'\\AgentePichilau.lnk\'); $s.TargetPath=\'wscript.exe\'; $s.Arguments=\'%DEST%\\iniciar-oculto.vbs\'; $s.Save()"',
+      'start "" wscript.exe "%DEST%\\iniciar-oculto.vbs"', 'echo.', 'echo Pronto! O agente ' + N + ' esta rodando oculto e inicia com o Windows.', 'echo Log: %DEST%\\agente.log', 'pause'];
+    const b = new Blob([L.join('\r\n') + '\r\n'], { type: 'application/octet-stream' });
+    const u = URL.createObjectURL(b), x = document.createElement('a'); x.href = u; x.download = 'INSTALAR-AGENTE-' + N + '.bat'; document.body.appendChild(x); x.click(); x.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+    toast('Instalador baixado. Abra-o no computador da impressora.');
+  };
+  if ($('#agNova')) $('#agNova').onclick = async () => { if (!await confirmar('Os agentes já instalados param até serem reinstalados com o instalador novo. Gerar chave nova?', 'Gerar')) return; await api('chaveAgente', { nova: true }); toast('Chave nova gerada. Baixe e rode o instalador de novo em cada computador.'); ajAgente(); };
 }
 async function ajUsuarios() {
   const j = await api('usuarios');

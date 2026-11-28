@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.4.0';
+const VERSAO_SERVIDOR = '1.5.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -22,6 +22,8 @@ const ABAS = {
   Captacoes: ['Id', 'Posto', 'Data', 'Placa', 'Empresa', 'Motorista', 'ComandaId', 'Respostas', 'Usuario', 'Teams'],
   Acompanhar: ['Id', 'Posto', 'Login', 'Nome', 'ClienteCodigo', 'ClienteNome', 'Placas', 'Lembrete', 'Ativo', 'CriadoEm'],
   Acessos: ['Id', 'Login', 'Nome', 'Perfil', 'Posto', 'Inicio', 'UltimoSinal', 'Aparelho'],
+  Impressoes: ['Id', 'Posto', 'App', 'Titulo', 'Html', 'Formato', 'AlturaMm', 'Agente', 'Impressora', 'Status', 'CriadoEm', 'Usuario', 'PegoEm', 'PegoPor', 'ConcluidoEm', 'Erro'],
+  Agentes: ['Nome', 'Posto', 'Impressoras', 'Padrao', 'Versao', 'UltimoSinal', 'Computador'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
 const JSON_COLS = ['BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
@@ -44,6 +46,9 @@ function rotear_(req) {
     const a = String(req.acao || '');
     if (a === 'login') return login_(req);
     if (a === 'ping') return { ok: true, versao: VERSAO_SERVIDOR, agora: agora_() };
+    if (a === 'agenteProximo') return agenteProximo_(req);
+    if (a === 'agenteConcluir') return agenteConcluir_(req);
+    if (a === 'imprimirExterno') return imprimirExterno_(req);
     const u = sessao_(req.token);
     if (!u) return { erro: 'SESSAO', msg: 'Sua sessão terminou. Entre de novo.' };
     if (a === 'sair') { apagarSessao_(req.token); return { ok: true }; }
@@ -76,6 +81,8 @@ const ACOES = {
   acessos: [3, acessos_],
   importarProdutos: [3, importarProdutos_],
   novoPosto: [5, novoPosto_],
+  agentes: [2, agentes_],
+  chaveAgente: [3, chaveAgente_],
   sugerir: [1, sugerir_],
   criarComanda: [1, criarComanda_],
   minhas: [1, minhas_],
@@ -455,8 +462,9 @@ function abrir_(u, posto, req) {
     const r = { ok: true, comanda: detalhe_(c, u, posto) };
     if (imprimirAgora) {
       const p = pubPosto_(posto);
-      if (p.ImprimirDestino === 'AGENTE') r.impressao = enfileirarAgente_(c, posto, u);
-      else { r.imprimirAgora = true; r.html = htmlComanda_(c, posto, clienteDe_(c)); }
+      const dest = req.impDestino || p.ImprimirDestino;
+      if (dest === 'AGENTE') r.impressao = enfileirarAgente_(c, posto, u, { agente: req.impAgente, impressora: req.impImpressora, formato: req.impFormato });
+      else { r.imprimirAgora = true; r.html = htmlComanda_(c, posto, clienteDe_(c), req.impFormato); }
     }
     return r;
   });
@@ -561,7 +569,7 @@ function imprimir_(u, posto, req) {
   if (!c || c.Posto !== posto.Codigo) return { erro: 'Comanda não encontrada.' };
   const p = pubPosto_(posto);
   const destino = req.destino || p.ImprimirDestino;
-  if (destino === 'AGENTE') { const r = enfileirarAgente_(c, posto, u); return r.ok ? { ok: true, agente: true, msg: r.msg } : r; }
+  if (destino === 'AGENTE') { const r = enfileirarAgente_(c, posto, u, { formato: req.formato, agente: req.agente, impressora: req.impressora }); return r.ok ? { ok: true, agente: true, msg: r.msg } : r; }
   return { ok: true, html: htmlComanda_(c, posto, clienteDe_(c), req.formato) };
 }
 function marcarImpressa_(u, posto, req) {
@@ -569,33 +577,68 @@ function marcarImpressa_(u, posto, req) {
     c.Impressa = 'SIM'; c.ImpressaEm = ag; c.Historico.push({ h: ag, u: u.Nome, e: 'Impressa' + (req.onde ? ' (' + txt_(req.onde, 30) + ')' : '') });
   });
 }
-/**
- * Fila do agente impressor do Troca de Óleo (NÃO TESTADO).
- * Grava na aba Impressoes da planilha do Troca (Config TROCA_PLANILHA_ID) pelo NOME das colunas.
- * Antes de ligar: conferir no Code.gs do Troca as colunas e o valor de status novo (Config AGENTE_STATUS_NOVO).
+/* ================= AGENTE IMPRESSOR ÚNICO (todos os apps) =================
+ * O agente (C:\AgentePichilau, roda oculto no PC do posto) pergunta a cada poucos segundos se há impressão para o posto dele.
+ * Qualquer app pode mandar imprimir: ação imprimirExterno com a chave APP_CHAVE (ou o próprio Comanda, pela sessão).
  */
-function enfileirarAgente_(c, posto, u) {
-  const cfg = config_();
-  if (!cfg.TROCA_PLANILHA_ID) return { erro: 'Impressão pelo agente não configurada (falta TROCA_PLANILHA_ID em Config).' };
-  try {
-    const sh = SpreadsheetApp.openById(cfg.TROCA_PLANILHA_ID).getSheetByName('Impressoes');
-    if (!sh) return { erro: 'Aba Impressoes não encontrada na planilha do Troca de Óleo.' };
-    const cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-    const p = pubPosto_(posto), ag = agora_();
-    const html = htmlComanda_(c, posto, clienteDe_(c));
-    const val = {
-      id: uuid_(), posto: p.TrocaPosto || posto.Codigo, destino: '80mm', formato: '80mm', html, alturamm: String(alturaMm_(c)), titulo: 'Comanda ' + c.Numero,
-      agentealvo: p.AgenteNome || '', agente: p.AgenteNome || '', status: cfg.AGENTE_STATUS_NOVO === undefined ? 'PENDENTE' : cfg.AGENTE_STATUS_NOVO,
-      criadoem: ag, data: ag, usuario: u.Nome, origem: 'COMANDA'
-    };
-    const linha = cab.map(h => { const k = norm_(h).replace(/ /g, ''); return k in val ? val[k] : ''; });
-    sh.getRange(sh.getLastRow() + 1, 1, 1, cab.length).setValues([linha]);
-    comTrava_(() => { const x = acharComanda_(c.Id); if (x) { x.Impressa = 'SIM'; x.ImpressaEm = ag; x.Historico.push({ h: ag, u: u.Nome, e: 'Enviada ao agente impressor' }); gravar_('Comandas', x); } });
-    return { ok: true, msg: 'Enviada para a impressora do balcão.' };
-  } catch (e) {
-    log_(u.Login, 'ERRO_AGENTE', String(e));
-    return { erro: 'Não consegui mandar para o agente impressor. Imprima pelo caixa.' };
-  }
+function chave_(nome) {
+  let k = config_()[nome];
+  if (!k) { k = Utilities.getUuid().replace(/-/g, '') + uuid_(); setConfig_(nome, k); }
+  return k;
+}
+function enfileirar_(posto, app, titulo, html, formato, alturaMm, agente, impressora, usuario) {
+  return comTrava_(() => gravar_('Impressoes', { Id: uuid_(), Posto: posto, App: txt_(app, 30), Titulo: txt_(titulo, 80), Html: String(html || '').slice(0, 45000), Formato: formato === 'A4' ? 'A4' : '80mm', AlturaMm: String(alturaMm || ''), Agente: txt_(agente, 60), Impressora: txt_(impressora, 120), Status: 'PENDENTE', CriadoEm: agora_(), Usuario: txt_(usuario, 60) }));
+}
+function enfileirarAgente_(c, posto, u, op) {
+  op = op || {};
+  const p = pubPosto_(posto);
+  const x = enfileirar_(posto.Codigo, 'COMANDA', 'Comanda ' + c.Numero, htmlComanda_(c, posto, clienteDe_(c), op.formato), '80mm', alturaMm_(c), op.agente || p.AgenteNome || '', op.impressora || '', u.Nome);
+  const on = agentesOnline_(posto.Codigo).filter(a => !x.Agente || a.Nome === x.Agente);
+  comTrava_(() => { const k = acharComanda_(c.Id); if (k) { k.Impressa = 'SIM'; k.ImpressaEm = agora_(); k.Historico.push({ h: agora_(), u: u.Nome, e: 'Enviada ao agente impressor' + (x.Agente ? ' ' + x.Agente : '') }); gravar_('Comandas', k); } });
+  return on.length ? { ok: true, msg: 'Enviada para a impressora' + (x.Agente ? ' (' + x.Agente + ')' : '') + '.' } : { ok: true, msg: 'Na fila: nenhum agente ligado agora. Sai assim que ligar.' };
+}
+function agentesOnline_(posto) {
+  const ag = agora_();
+  return ler_('Agentes').filter(a => a.Posto === posto).map(a => ({ Nome: a.Nome, Impressoras: jp_(a.Impressoras, []), Padrao: a.Padrao, Versao: a.Versao, UltimoSinal: a.UltimoSinal, online: minEntre_(a.UltimoSinal, ag) <= 2 }));
+}
+function agentes_(u, posto) { return { ok: true, lista: agentesOnline_(posto.Codigo) }; }
+function chaveAgente_(u, posto, req) {
+  if (req.nova && NIVEL[u.Perfil] < 4) return { erro: 'Só o gerente gera chave nova.' };
+  if (req.nova) { setConfig_('AGENTE_CHAVE', ''); setConfig_('APP_CHAVE', ''); log_(u.Login, 'CHAVE_AGENTE_NOVA', ''); }
+  return { ok: true, chave: chave_('AGENTE_CHAVE'), appChave: chave_('APP_CHAVE') };
+}
+function agenteProximo_(req) {
+  if (!req.chave || req.chave !== config_().AGENTE_CHAVE) return { erro: 'Chave do agente inválida.' };
+  const posto = txt_(req.posto, 20), nome = txt_(req.agente, 60) || 'AGENTE';
+  return comTrava_(() => {
+    const ag = agora_();
+    const l = ler_('Agentes'); let a = l.find(x => x.Nome === nome && x.Posto === posto) || { Nome: nome, Posto: posto };
+    if (req.impressoras) a.Impressoras = JSON.stringify((req.impressoras || []).slice(0, 40).map(x => txt_(x, 120)));
+    if (req.padrao !== undefined) a.Padrao = txt_(req.padrao, 120);
+    a.Versao = txt_(req.versao, 20); a.Computador = txt_(req.computador, 60); a.UltimoSinal = ag;
+    gravar_('Agentes', a);
+    const fila = ler_('Impressoes', 3000).filter(x => x.Posto === posto && (x.Status === 'PENDENTE' || (x.Status === 'PEGO' && minEntre_(x.PegoEm, ag) >= 3)) && (!x.Agente || x.Agente === nome));
+    const jobs = fila.slice(0, 3);
+    jobs.forEach(x => { x.Status = 'PEGO'; x.PegoEm = ag; x.PegoPor = nome; gravar_('Impressoes', x); });
+    return { ok: true, versao: VERSAO_SERVIDOR, jobs: jobs.map(x => ({ Id: x.Id, Titulo: x.Titulo, Html: x.Html, Formato: x.Formato, AlturaMm: x.AlturaMm, Impressora: x.Impressora, App: x.App })) };
+  });
+}
+function agenteConcluir_(req) {
+  if (!req.chave || req.chave !== config_().AGENTE_CHAVE) return { erro: 'Chave do agente inválida.' };
+  return comTrava_(() => {
+    const x = ler_('Impressoes', 3000).find(y => y.Id === req.id);
+    if (!x) return { erro: 'Impressão não encontrada.' };
+    x.Status = req.ok ? 'IMPRESSO' : 'ERRO'; x.ConcluidoEm = agora_(); x.Erro = txt_(req.erro, 300);
+    gravar_('Impressoes', x);
+    return { ok: true };
+  });
+}
+/** Para outros apps (Troca de Óleo, Banho, Parciais...): {acao:'imprimirExterno', appChave, posto, app, titulo, html, formato:'80mm'|'A4', alturaMm, agente, impressora}. */
+function imprimirExterno_(req) {
+  if (!req.appChave || req.appChave !== config_().APP_CHAVE) return { erro: 'Chave do app inválida.' };
+  if (!req.posto || !req.html) return { erro: 'Informe posto e html.' };
+  const x = enfileirar_(txt_(req.posto, 20), req.app || 'APP', req.titulo || 'Documento', req.html, req.formato, req.alturaMm, req.agente, req.impressora, req.usuario || req.app);
+  return { ok: true, id: x.Id, agentesOnline: agentesOnline_(x.Posto).filter(a => a.online).length };
 }
 function alturaMm_(c) { return 70 + 6 * ((c.Abastecimentos || []).length + (c.Arla || []).length + 2 * (c.Produtos || []).length) + (c.Obs ? 14 : 0); }
 
