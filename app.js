@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.6.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.7.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -257,6 +257,7 @@ async function iniciar() {
   catch (e) { S.produtos = ls('cmd_prod_' + (S.posto || {}).Codigo) || []; indexarProdutos(); toast(e.message, 'erro'); }
   montarTopo();
   iniciarVigia();
+  if (S.user.Perfil === 'FRENTISTA') { const k = await perguntarRascunho(); if (k) return ir(k); }
   ir(ls('cmd_tela_' + S.user.Login) && abas().some(a => a[0] === ls('cmd_tela_' + S.user.Login)) ? ls('cmd_tela_' + S.user.Login) : abas()[0][0]);
 }
 
@@ -277,7 +278,10 @@ function telaComanda(k) {
   ls('cmd_tela_' + S.user.Login, k);
   const r = lerRasc(k);
   const guardar = () => { ls(chaveRasc(k), r); marcarRascunhos(); };
-  V(`<div class="cab"><h1>Comanda ${k.slice(1)}</h1><button class="btn btn-peq" id="cLimpar">Limpar</button></div>
+  const modoP = (S.posto || {}).ModoComanda || 'AMBOS', modo = modoP === 'AMBOS' ? (ls('cmd_modo_comanda') || 'MANUAL') : modoP, nEsp = lerEspera().length;
+  V(`<div class="cab"><h1>Comanda ${k.slice(1)}</h1><div class="botoes" style="margin:0">${nEsp ? `<button class="btn btn-peq" id="cEsp">⏸ Em espera (${nEsp})</button>` : ''}<button class="btn btn-peq" id="cLimpar">Limpar</button></div></div>
+    ${modoP === 'AMBOS' ? `<div class="abas modo"><button data-modo="FOTO" class="${modo === 'FOTO' ? 'ativo' : ''}">📷 Via foto</button><button data-modo="MANUAL" class="${modo === 'MANUAL' ? 'ativo' : ''}">✍️ Manual</button></div>` : ''}
+    ${modo === 'FOTO' ? '<button class="btn btn-oleo largo grande" id="cAssist">📷 Preencher por foto (passo a passo)</button>' : ''}
     <div class="bloco"><div class="campos">
       <div class="campo"><label for="cPlaca">Placa</label><input id="cPlaca" class="placa-in" autocapitalize="characters" maxlength="8" value="${esc(fmtPlaca(r.placa))}" placeholder="ABC1D23"></div>
       <div class="campo"><label for="cKm">KM</label><input id="cKm" inputmode="numeric" value="${esc(r.km)}"></div>
@@ -317,11 +321,12 @@ function telaComanda(k) {
     const grupos = [];
     r.ab.forEach((a, i) => { let g = grupos.find(x => x.bico === a.bico); if (!g) grupos.push(g = { bico: a.bico, produto: a.produto, idx: [] }); g.idx.push(i); });
     $('#cAb').innerHTML = grupos.map(g => `<div class="item"><div class="item-cab"><span class="bico-num">${esc(g.bico)}</span><b>${esc(g.produto || 'Bico ' + g.bico)}</b></div>
-      ${g.idx.map((i, n) => `<div class="dupla linha-ab"><label>${n ? '+ Litros' : 'Litros'}<input data-abl="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].litros))}"></label><label>Valor R$<span class="com-x"><input data-abv="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].valor))}"><button class="btn-link rm" data-rmab="${i}" aria-label="Remover">×</button></span></label></div>`).join('')}
+      ${g.idx.map((i, n) => `${S.equipe.some(x => x.Perfil === 'FRENTISTA' && x.Login !== S.user.Login) ? `<label class="peq vend-ab">De quem: <select data-abvd="${i}">${opcoesVendedor(r.ab[i].vendedor)}</select></label>` : ''}<div class="dupla linha-ab"><label>${n ? '+ Litros' : 'Litros'}<input data-abl="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].litros))}"></label><label>Valor R$<span class="com-x"><input data-abv="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].valor))}"><button class="btn-link rm" data-rmab="${i}" aria-label="Remover">×</button></span></label></div>`).join('')}
       ${(() => { const bc = acharBico(g.bico) || {}; return (bc.ilha ? `<p class="peq suave">${bc.area === 'DIESEL' ? 'Diesel' : bc.area === 'ARLA' ? 'ARLA' : 'Ciclo Otto'} · ilha ${esc(bc.ilha)}</p>` : '') + precoLinha(g.produto, bc.preco); })()}<button class="btn btn-peq" data-mais-ab="${esc(g.bico)}">+ litros neste bico</button></div>`).join('');
     $$('[data-rmab]').forEach(b => { b.onclick = () => { r.ab.splice(+b.dataset.rmab, 1); guardar(); desenharAb(); }; });
     $$('[data-abl]').forEach(x => { x.oninput = () => { r.ab[+x.dataset.abl].litros = x.value; guardar(); }; });
     $$('[data-abv]').forEach(x => { x.oninput = () => { r.ab[+x.dataset.abv].valor = x.value; guardar(); }; });
+    $$('[data-abvd]').forEach(x => { x.onchange = () => { r.ab[+x.dataset.abvd].vendedor = x.value; guardar(); if (x.value) toast('O outro frentista também vê esta comanda e pode adicionar abastecimento.'); }; });
     $$('[data-mais-ab]').forEach(b => { b.onclick = () => { const g = r.ab.find(a => a.bico === b.dataset.maisAb); const pos = r.ab.map(a => a.bico).lastIndexOf(g.bico) + 1; r.ab.splice(pos, 0, { bico: g.bico, produto: g.produto, litros: '', valor: '' }); guardar(); desenharAb(); const el = $(`[data-abl="${pos}"]`); if (el) el.focus(); }; });
   };
   const addBico = () => {
@@ -352,8 +357,8 @@ function telaComanda(k) {
       return `<div class="item"><div class="item-cab"><span><b>${esc(x.nome)}</b><br><span class="suave peq">cód. ${esc(x.codigo || '—')}</span></span><button class="btn-link rm" data-rmpr="${i}" aria-label="Remover">×</button></div>
       <div class="dupla"><label>Quantidade<span class="passo"><button type="button" data-menos="${i}">−</button><input data-prq="${i}" inputmode="decimal" value="${esc(qtd(x.qtd))}"><button type="button" data-mais="${i}">+</button></span></label>
       <label>Preço un.${ok ? `<span class="preco">${esc(brl(cad.Preco))}<small>atualizado ${dataBR(cad.PrecoEm).slice(0, 5)} ${hora(cad.PrecoEm)}</small></span>` : `<input data-prp="${i}" inputmode="decimal" placeholder="${cad && cad.Preco ? 'desatualizado – digite' : 'digite o preço'}" value="${esc(x.precoDigitado ? qtd(x.preco) : '')}">`}</label></div>
-      <label>De quem é a venda<select data-prv="${i}">${opVend(x.vendedor)}</select></label>
-      ${num(x.qtd) > 1 ? `<button class="btn-link peq" data-div="${i}">Dividir: 1 un. para outra pessoa</button>` : ''}</div>`;
+      <label>De quem é a venda<select data-prv="${i}">${opcoesVendedor(x.vendedor)}</select></label>
+      ${num(x.qtd) > 1 && !x.vendedor ? `<button class="btn-link peq" data-div="${i}">Dividir com outro vendedor</button>` : ''}</div>`;
     }).join('');
     $$('[data-rmpr]').forEach(b => { b.onclick = () => { r.pr.splice(+b.dataset.rmpr, 1); guardar(); desenharPr(); }; });
     $$('[data-prq]').forEach(x => { x.oninput = () => { r.pr[+x.dataset.prq].qtd = x.value; guardar(); }; x.onchange = desenharPr; });
@@ -361,7 +366,7 @@ function telaComanda(k) {
     $$('[data-menos]').forEach(b => { b.onclick = () => { const it = r.pr[+b.dataset.menos]; it.qtd = String(Math.max(1, num(it.qtd) - 1)); guardar(); desenharPr(); }; });
     $$('[data-mais]').forEach(b => { b.onclick = () => { const it = r.pr[+b.dataset.mais]; it.qtd = String(num(it.qtd) + 1); guardar(); desenharPr(); }; });
     $$('[data-prv]').forEach(x => { x.onchange = () => { r.pr[+x.dataset.prv].vendedor = x.value; guardar(); }; });
-    $$('[data-div]').forEach(b => { b.onclick = () => { const i = +b.dataset.div, it = r.pr[i]; it.qtd = String(num(it.qtd) - 1); const outro = (S.equipe.find(x => x.Login !== S.user.Login) || {}).Login || ''; r.pr.splice(i + 1, 0, { ...it, qtd: '1', vendedor: outro }); guardar(); desenharPr(); toast('Escolha de quem é a outra unidade.'); }; });
+    $$('[data-div]').forEach(b => { b.onclick = async () => { const i = +b.dataset.div, it = r.pr[i]; const d = await dividirVenda(it.qtd, 'un'); if (!d) return; it.qtd = String(d.resto); it.vendedor = ''; r.pr.splice(i + 1, 0, { ...it, qtd: String(d.qtd), vendedor: d.vendedor }); guardar(); desenharPr(); }; });
   };
   const addProd = pr => {
     const ok = precoValido(pr);
@@ -406,6 +411,9 @@ function telaComanda(k) {
     $('#bbOk', m.el).onclick = () => { const b = acharBico($('#bbB', m.el).value); if (!b) return toast('Bico não cadastrado.', 'erro'); if (b.lacrado) return toast('Bico ' + b.bico + ' LACRADO.', 'erro'); const it = { bico: b.bico, produto: b.produto, litros: $('#bbL', m.el).value, valor: $('#bbV', m.el).value }; if (b.tipo === 'ARLA') r.ar.push({ tipo: 'BICO', bico: b.bico, produto: b.produto, qtd: it.litros, valor: it.valor }); else r.ab.push(it); guardar(); m.fechar(); desenharAb(); desenharAr(); };
   });
   desenharFotos();
+  $$('[data-modo]').forEach(b => { b.onclick = () => { ls('cmd_modo_comanda', b.dataset.modo); telaComanda(k); }; });
+  if ($('#cEsp')) $('#cEsp').onclick = () => abrirEspera(k);
+  if ($('#cAssist')) $('#cAssist').onclick = () => assistenteFoto(r, guardar, () => telaComanda(k));
   $('#cLimpar').onclick = async () => { if (temConteudo(r) && !await confirmar('Apagar o que foi preenchido nesta comanda?', 'Limpar')) return; ls(chaveRasc(k), null); marcarRascunhos(); telaComanda(k); };
   $('#cEnviar').onclick = e => ocupado(e.currentTarget, async () => {
     if (!r.placa && !r.empresa.trim() && !r.motorista.trim()) throw new Error('Informe a placa (ou motorista/empresa).');
@@ -435,6 +443,7 @@ async function telaStatus() {
   $('#sAt').onclick = () => telaStatus();
   $$('[data-obs]').forEach(b => { b.onclick = async () => { const t = await perguntarTexto('Observação extra', 'O que acrescentar? (o que já foi enviado não muda)', { botao: 'Enviar' }); if (!t) return; await ocupado(b, async () => { await api('obsExtra', { id: b.dataset.obs, texto: t }); toast('Observação enviada.'); telaStatus(); }); }; });
   $$('[data-msg]').forEach(b => { b.onclick = () => { S.chatComanda = l.find(c => c.Id === b.dataset.msg); ir('chat'); }; });
+  $$('[data-add]').forEach(b => { b.onclick = () => adicionarNaComanda(l.find(c => c.Id === b.dataset.add)); });
   $$('[data-ver]').forEach(b => { b.onclick = () => { const d = $('#d' + b.dataset.ver); d.classList.toggle('oculto'); b.textContent = d.classList.contains('oculto') ? 'Ver itens' : 'Esconder'; }; });
 }
 const kpi = (r, v) => `<div class="kpi"><b class="num">${v}</b><span>${esc(r)}</span></div>`;
@@ -442,7 +451,7 @@ function cardFrentista(c) {
   const cor = corTempo(c), m = minDesde(c.CriadoEm);
   const pend = c.Status === 'PENDENTE' ? ((c.Historico || []).filter(h => h.e === 'Pendente').pop() || {}).t : '';
   const bc = (c.Abastecimentos || []).map(a => a.bico).concat((c.Arla || []).filter(a => a.tipo === 'BICO').map(a => a.bico)).filter((b, i, l) => b && l.indexOf(b) === i);
-  return `<li class="card ${cor}"><div class="card-cab">${bc.map(b => `<span class="bico-num">${esc(b)}</span>`).join('')}<span class="ncmd">${nCmd(c.Numero)}</span>${c.Placa ? `<span class="placa mini">${esc(fmtPlaca(c.Placa))}</span>` : ''}<span class="cresce suave peq">${esc(c.Empresa || c.Motorista || '')}</span>${selo(c.Status)}</div>
+  return `<li class="card ${cor}"><div class="card-cab">${bc.map(b => `<span class="bico-num">${esc(b)}</span>`).join('')}<span class="ncmd">${nCmd(c.Numero)}</span>${(c.Donos || []).length > 1 ? '<span class="selo azul">compartilhada</span>' : ''}${c.Placa ? `<span class="placa mini">${esc(fmtPlaca(c.Placa))}</span>` : ''}<span class="cresce suave peq">${esc(c.Empresa || c.Motorista || '')}</span>${selo(c.Status)}</div>
     <p class="peq">Enviada ${hora(c.CriadoEm)}${c.Data !== new Date(agoraMs()).toISOString().slice(0, 10) ? ' de ' + dataBR(c.Data) : ''}
       ${ABERTOS.includes(c.Status) ? ` · <b class="tempo">${m} min</b>` : ''}
       ${c.CaixaNome ? ` · caixa ${esc(c.CaixaNome)}` : ''}
@@ -450,14 +459,14 @@ function cardFrentista(c) {
     ${pend ? `<p class="aviso-pend">⚠️ Pendência: ${esc(pend)}</p>` : ''}
     ${cor === 'vermelho' ? `<p class="aviso-pend">Mais de ${S.posto.AlertaVermelhoMin} min sem concluir.</p>` : cor === 'amarelo' ? `<p class="aviso-am">Mais de ${S.posto.AlertaAmareloMin} min aguardando.</p>` : ''}
     <div id="d${esc(c.Id)}" class="oculto">${itensHtml(c)}${(c.ObsExtras || []).map(o => `<p class="peq">+ ${hora(o.h)} ${esc(o.t)}</p>`).join('')}</div>
-    <div class="botoes"><button class="btn btn-peq" data-ver="${esc(c.Id)}">Ver itens</button>${c.Status !== 'CANCELADA' ? `<button class="btn btn-peq" data-obs="${esc(c.Id)}">+ Obs. extra</button>` : ''}<button class="btn btn-peq" data-msg="${esc(c.Id)}">💬 Mensagem</button></div></li>`;
+    <div class="botoes"><button class="btn btn-peq" data-ver="${esc(c.Id)}">Ver itens</button>${c.Status !== 'CANCELADA' ? `<button class="btn btn-peq" data-obs="${esc(c.Id)}">+ Obs. extra</button>` : ''}<button class="btn btn-peq" data-msg="${esc(c.Id)}">💬 Mensagem</button>${['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'].includes(c.Status) ? `<button class="btn btn-peq" data-add="${esc(c.Id)}">+ Abastecimento/produto</button>` : ''}</div></li>`;
 }
 /** Com mais de 1 unidade o código sai "2*789..." (quantidade × código, como no B2Click). */
 function codBip(p) { const cod = String(p.barras || p.codigo || '').split(/[;,\s]+/)[0]; if (!cod) return ''; const q = num(p.qtd); return q > 1 && Math.round(q) === q ? q + '*' + cod : cod; }
 function itensHtml(c, copiar) {
   const ab = c.Abastecimentos || [], ar = c.Arla || [], pr = c.Produtos || [];
   let h = '';
-  if (ab.length) h += `<table class="tab"><thead><tr><th>Bico</th><th>Combustível</th><th class="r">Litros</th><th class="r">Valor</th></tr></thead><tbody>${ab.map(a => `<tr><td><b>${esc(a.bico)}</b></td><td>${esc(a.produto)}</td><td class="r num">${esc(qtd(a.litros))}</td><td class="r num">${esc(brl(a.valor))}</td></tr>`).join('')}</tbody></table>`;
+  if (ab.length) h += `<table class="tab"><thead><tr><th>Bico</th><th>Combustível</th><th class="r">Litros</th><th class="r">Valor</th></tr></thead><tbody>${ab.map(a => `<tr><td><b>${esc(a.bico)}</b></td><td>${esc(a.produto)}${a.vendedorNome && a.vendedor !== c.Frentista ? `<br><span class="peq suave">👤 ${esc(a.vendedorNome)}</span>` : ''}</td><td class="r num">${esc(qtd(a.litros))}</td><td class="r num">${esc(brl(a.valor))}</td></tr>`).join('')}</tbody></table>`;
   if (ar.length) h += `<table class="tab"><thead><tr><th>ARLA</th><th class="r">Qtd</th><th class="r">Valor</th></tr></thead><tbody>${ar.map(a => `<tr><td>${a.tipo === 'BICO' ? 'Bico ' + esc(a.bico) : a.tipo === 'BALDE' ? 'Balde' : 'Granel'}</td><td class="r num">${esc(qtd(a.qtd))} ${a.tipo === 'BALDE' ? 'un' : 'L'}</td><td class="r num">${esc(brl(a.valor))}</td></tr>`).join('')}</tbody></table>`;
   if (pr.length) h += `<div class="prods">${pr.map((p, i) => { const b = codBip(p); return `<div class="prod"><div><b>${esc(qtd(p.qtd))} × ${esc(p.nome)}</b><br><span class="suave peq">cód. ${esc(p.codigo || '—')}${p.preco ? ' · ' + esc(brl(p.preco)) + (p.precoDigitado ? ' (digitado)' : '') : ''} · venda: ${esc(p.vendedorNome || p.vendedor)}</span></div>
     ${copiar && b ? `<div class="prod-acoes"><div class="bip">${svgBarras(b, { larg: 210, alt: 40 })}</div><button class="btn btn-peq" data-cp="${esc(b)}" data-campo="Produto ${i + 1}">Copiar ${esc(b)}</button></div>` : ''}</div>`; }).join('')}</div>`;
@@ -531,7 +540,7 @@ function desenharDetalhe(c, ocupada) {
         <div class="linha-busca"><input id="dCod" inputmode="numeric" placeholder="Código do cliente" value="${esc(cli ? cli.Codigo : '')}"><input id="dCodNome" placeholder="Nome (só se for cadastro novo)"><button class="btn btn-peq btn-oleo" id="dConf">${cli && cli.confirmado ? 'Trocar' : 'Confirmar'}</button>${cli && !cli.confirmado ? '<button class="btn btn-peq" id="dNao">Não é</button>' : ''}</div>
       </div>
       <div class="campos-cp">${campos.map(([r, v]) => `<div class="cp"><span class="rot">${esc(r)}</span><span class="val">${v ? esc(r === 'Placa' ? fmtPlaca(v) : v) : '<span class="suave">—</span>'}</span>${v ? `<button class="btn btn-peq ${copiados.has(r) ? 'copiado' : ''}" data-cp="${esc(v)}" data-campo="${esc(r)}">Copiar</button>` : '<span></span>'}</div>`).join('')}</div>
-      ${avisoPix()}${itensHtml(c, true)}${precosHtml((c.Abastecimentos || []).map(a => a.produto).concat((c.Arla || []).map(a => a.produto || 'ARLA')))}
+      ${avisoPix()}${porVendedorHtml(c)}${itensHtml(c, true)}${precosHtml((c.Abastecimentos || []).map(a => a.produto).concat((c.Arla || []).map(a => a.produto || 'ARLA')))}
       ${c.Obs || (c.ObsExtras || []).length ? `<div class="obs"><b>Obs.:</b> ${esc(c.Obs)}${(c.ObsExtras || []).map(o => `<p class="peq">+ ${hora(o.h)} ${esc(o.u)}${o.para ? ' → ' + esc(NOME_PARA[o.para] || o.para) : ''}: ${esc(o.t)}</p>`).join('')}</div>` : ''}
     </div>
     <div class="botoes acoes">
@@ -703,8 +712,8 @@ function ajPosto() {
     <div class="campo largo"><label for="aNome">Nome do posto</label><input id="aNome" value="${esc(p.Nome)}"></div>
   </div></div>
   <div class="bloco"><div class="cab"><h2>Bicos</h2><button class="btn btn-peq" id="bMais">+ bico</button></div>
-    <p class="suave peq">Bico lacrado não pode ser usado na comanda (o frentista vê o motivo).</p>
-    <div class="rolar"><table class="tab bicos-tab"><thead><tr><th>Nº</th><th>Produto</th><th>Preço</th><th>Área</th><th>Ilha</th><th>Série bomba</th><th>Tanque</th><th>Capac. (L)</th><th>Lacrado</th><th>Motivo</th><th></th></tr></thead><tbody id="bTb"></tbody></table></div></div>
+    <p class="suave peq">Bico lacrado não pode ser usado na comanda (o frentista vê o motivo). <b>TQ sistema</b> = tanque como está no B2Click (o sistema unifica alguns tanques ao lançar NF-e).</p>
+    <div class="rolar"><table class="tab bicos-tab"><thead><tr><th>Nº</th><th>Produto</th><th>Preço</th><th>Área</th><th>Ilha</th><th>Série bomba</th><th>Tanque</th><th>TQ sistema</th><th>Capac. (L)</th><th>Lacrado</th><th>Motivo</th><th></th></tr></thead><tbody id="bTb"></tbody></table></div></div>
   <div class="bloco"><h2>Tempos e avisos</h2><div class="campos">
     <div class="campo"><label for="aAm">Amarelo depois de (min)</label><input id="aAm" inputmode="numeric" value="${esc(p.AlertaAmareloMin)}"></div>
     <div class="campo"><label for="aVm">Vermelho depois de (min)</label><input id="aVm" inputmode="numeric" value="${esc(p.AlertaVermelhoMin)}"></div>
@@ -712,6 +721,7 @@ function ajPosto() {
     <div class="campo"><label for="aSom">Som padrão dos avisos</label>${sel('aSom', [['AMBOS', 'Bipe + fala "comanda"'], ['BIPE', 'Só bipe'], ['FALA', 'Só fala'], ['NAO', 'Sem som']], p.SomAviso)}</div>
     <div class="campo"><label for="aRas">Comandas em montagem por frentista</label>${sel('aRas', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], p.MaxRascunhos)}</div>
     <div class="campo"><label for="aPv">Preço do produto vale por (horas)</label><input id="aPv" inputmode="numeric" value="${esc(p.PrecoValidadeHoras)}"></div>
+    <div class="campo"><label for="aModoC">Como o frentista preenche</label>${sel('aModoC', [['AMBOS', 'Ele escolhe (foto ou manual)'], ['FOTO', 'Sempre via foto'], ['MANUAL', 'Sempre manual']], p.ModoComanda)}</div>
     <div class="campo"><label for="aCup">Nº do cupom ao concluir</label>${sel('aCup', [['NAO', 'Opcional'], ['SIM', 'Obrigatório']], p.CupomObrigatorio ? 'SIM' : 'NAO')}</div>
     <div class="campo"><label for="aTol">Tolerância da escala (min)</label><input id="aTol" inputmode="numeric" value="${esc(p.ToleranciaEscalaMin)}"></div>
   </div></div>
@@ -731,7 +741,7 @@ function ajPosto() {
   const linB = (b = {}) => `<tr><td><input data-b="bico" value="${esc(b.bico || '')}" inputmode="numeric" style="width:3.5rem"></td><td><input data-b="produto" value="${esc(b.produto || '')}"></td>
     <td><select data-b="preco"><option value="VISTA">À vista</option><option value="PRAZO"${b.preco === 'PRAZO' ? ' selected' : ''}>A prazo</option></select></td>
     <td><select data-b="area"><option value="OTTO">Ciclo Otto</option><option value="DIESEL"${b.area === 'DIESEL' ? ' selected' : ''}>Diesel</option><option value="ARLA"${b.area === 'ARLA' ? ' selected' : ''}>ARLA</option></select></td>
-    <td><input data-b="ilha" value="${esc(b.ilha || '')}" style="width:3.5rem"></td><td><input data-b="serie" value="${esc(b.serie || '')}"></td><td><input data-b="tanque" value="${esc(b.tanque || '')}" placeholder="Tanque 1"></td>
+    <td><input data-b="ilha" value="${esc(b.ilha || '')}" style="width:3.5rem"></td><td><input data-b="serie" value="${esc(b.serie || '')}"></td><td><input data-b="tanque" value="${esc(b.tanque || '')}" placeholder="Tanque 1"></td><td><input data-b="tqSistema" value="${esc(b.tqSistema || '')}" placeholder="TQ no B2Click" title="Tanque como aparece no sistema (unificado ao lançar NF-e)"></td>
     <td><input data-b="capacidade" value="${esc(qtd(b.capacidade || ''))}" inputmode="numeric" style="width:6rem"></td><td><input type="checkbox" data-b="lacrado"${b.lacrado ? ' checked' : ''}></td>
     <td><input data-b="motivo" value="${esc(b.motivo || '')}" placeholder="se lacrado"></td><td><button class="btn-link rm" data-brm aria-label="Remover">×</button></td></tr>`;
   const ligarB = () => $$('[data-brm]').forEach(x => { x.onclick = () => x.closest('tr').remove(); });
@@ -740,7 +750,7 @@ function ajPosto() {
   $('#aSalvar').onclick = e => ocupado(e.currentTarget, async () => {
     const BicosCad = $$('#bTb tr').map(tr => { const o = {}; $$('[data-b]', tr).forEach(x => { o[x.dataset.b] = x.type === 'checkbox' ? x.checked : x.value.trim(); }); return o; }).filter(b => b.bico);
     const semMotivo = BicosCad.find(b => b.lacrado && !b.motivo); if (semMotivo) throw new Error('Informe o motivo do bico ' + semMotivo.bico + ' lacrado.');
-    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value,
+    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value, ModoComanda: $('#aModoC').value,
       ImprimirModo: $('#aModo').value, ImprimirDestino: $('#aDest').value, ImpressaoFormato: $('#aFmt').value, AgenteNome: $('#aAg').value, TrocaPosto: $('#aTr').value, LinkCaptacao: $('#aLk').value.trim(), PerguntasCaptacao: $('#aPg').value };
     if ($('#aTm').value.trim()) dados.TeamsCaptacao = $('#aTm').value.trim();
     const j = await api('salvarPosto', { dados });
@@ -988,6 +998,149 @@ async function importarArquivoProdutos() {
     } catch (e) { toast(e.message, 'erro'); }
   };
   inp.click();
+}
+
+/* ============ EQUIPE / PLANTÃO ============ */
+function emPlantao(x) {
+  const d = new Date(agoraMs()), dia = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'][d.getUTCDay()];
+  if (String(x.Folgas || '').includes(dia)) return false;
+  if (!/^\d\d:\d\d$/.test(x.HoraInicio || '') || !/^\d\d:\d\d$/.test(x.HoraFim || '')) return false;
+  const m = d.getUTCHours() * 60 + d.getUTCMinutes(), a = +x.HoraInicio.slice(0, 2) * 60 + +x.HoraInicio.slice(3), b = +x.HoraFim.slice(0, 2) * 60 + +x.HoraFim.slice(3);
+  return a <= b ? m >= a && m <= b : m >= a || m <= b;
+}
+function opcoesVendedor(sel, incluirEu = true) {
+  const outros = S.equipe.filter(x => x.Login !== S.user.Login);
+  const pl = outros.filter(x => x.Perfil === 'FRENTISTA' && emPlantao(x)), resto = outros.filter(x => !pl.includes(x));
+  const op = x => `<option value="${esc(x.Login)}"${x.Login === sel ? ' selected' : ''}>${esc(x.Nome)}</option>`;
+  return (incluirEu ? `<option value="">Minha venda</option>` : '') + (pl.length ? `<optgroup label="No meu plantão">${pl.map(op).join('')}</optgroup>` : '') + (resto.length ? `<optgroup label="Demais">${resto.map(op).join('')}</optgroup>` : '');
+}
+/** Dividir: escolhe o outro vendedor e a quantidade dele; o restante fica com quem fez a comanda. */
+function dividirVenda(total, unidade) {
+  return new Promise(res => {
+    let feito = false;
+    const m = abrirModal('Dividir venda', `<p class="peq">Total: <b>${esc(qtd(total))} ${esc(unidade)}</b>. Escolha o outro vendedor e quanto é dele; o restante fica com você.</p>
+      <div class="campo"><label for="dvV">Outro vendedor</label><select id="dvV">${opcoesVendedor('', false)}</select></div>
+      <div class="campo"><label for="dvQ">Quantidade dele (${esc(unidade)})</label><input id="dvQ" inputmode="decimal"></div><p class="peq" id="dvR"></p>
+      <div class="botoes fim"><button class="btn btn-oleo" id="dvOk">Dividir</button></div>`, { aoFechar: () => { if (!feito) res(null); } });
+    const calc = () => { const q = num($('#dvQ', m.el).value); $('#dvR', m.el).textContent = q > 0 && q < num(total) ? `Fica com você: ${qtd(Math.round((num(total) - q) * 1000) / 1000)} ${unidade}` : ''; };
+    $('#dvQ', m.el).oninput = calc;
+    $('#dvOk', m.el).onclick = () => { const v = $('#dvV', m.el).value, q = num($('#dvQ', m.el).value); if (!v) return toast('Escolha o vendedor.', 'erro'); if (!(q > 0 && q < num(total))) return toast('Quantidade deve ser menor que o total.', 'erro'); feito = true; m.fechar(); res({ vendedor: v, qtd: q, resto: Math.round((num(total) - q) * 1000) / 1000 }); };
+  });
+}
+
+function porVendedorHtml(c) {
+  const g = {};
+  (c.Abastecimentos || []).forEach(a => { const k = a.vendedorNome || a.vendedor || c.FrentistaNome; (g[k] = g[k] || { l: 0, v: 0, n: 0, p: 0 }); g[k].l += num(a.litros); g[k].v += num(a.valor); g[k].n++; });
+  (c.Produtos || []).forEach(p => { const k = p.vendedorNome || p.vendedor || c.FrentistaNome; (g[k] = g[k] || { l: 0, v: 0, n: 0, p: 0 }); g[k].p += num(p.qtd); });
+  const ks = Object.keys(g); if (ks.length < 2) return '';
+  return `<div class="precos-box"><b>Vendas por vendedor</b>${ks.map(k => `<p class="peq precos-l">👤 <b>${esc(k)}</b>: ${g[k].n ? `${g[k].n} abast.${g[k].l ? ' · ' + qtd(g[k].l) + ' L' : ''}${g[k].v ? ' · ' + brl(g[k].v) : ''}` : ''}${g[k].p ? ` · ${qtd(g[k].p)} un. produtos` : ''}</p>`).join('')}</div>`;
+}
+
+/* ============ ADICIONAR NA COMANDA ENVIADA (comanda compartilhada) ============ */
+async function adicionarNaComanda(c) {
+  const r = { ab: [], ar: [], pr: [], fotos: [] };
+  const p = await passo('Adicionar na comanda ' + nCmd(c.Numero), '<p>Acrescente seu abastecimento ou produto. Fica na mesma comanda, no seu nome.</p>', [['foto', '⛽ Foto da bomba', 'btn-oleo'], ['manual', '✍️ Digitar bico/litros'], ['scan', '📷 Produto (código de barras)']]);
+  if (!p) return;
+  if (p.v === 'scan') {
+    const cod = await escanear(); if (!cod) return; const pr = S.prodBar[cod] || S.produtos.find(x => x.Codigo === cod); if (!pr) return toast('Código não cadastrado.', 'erro');
+    const q = await perguntarTexto(pr.Nome, 'Quantidade', { area: false, numerico: true, valor: '1', botao: 'Adicionar' }); if (!q) return;
+    r.pr.push({ codigo: pr.Codigo, nome: pr.Nome, barras: String(pr.Barras || '').split(/[;,\s]+/)[0] || '', qtd: String(num(q) || 1), preco: precoValido(pr) ? pr.Preco : '' });
+  } else {
+    let mini = null, nums = [];
+    if (p.v === 'foto') { const f = await fotoPromise(); mini = f.mini; toast('Lendo a bomba…'); nums = ((await lerTexto(f.img, '0123456789.,')).match(/\d{1,5}[.,]\d{1,3}/g) || []).map(x => x.replace('.', ',')); }
+    const d = await passo('Abastecimento', `${mini ? `<img src="${mini}" class="foto-grande" alt="Bomba">` : ''}<div class="campos"><div class="campo"><label for="aB">Bico</label><input id="aB" inputmode="numeric"></div><div class="campo"><label for="aV">Valor R$</label><input id="aV" inputmode="decimal" value="${esc(nums.find(x => /,\d{2}$/.test(x)) || '')}"></div><div class="campo"><label for="aL">Litros</label><input id="aL" inputmode="decimal" value="${esc(nums.find(x => /,\d{3}$/.test(x)) || '')}"></div></div>`, [['ok', 'Adicionar', 'btn-oleo']]);
+    if (!d) return; const b = acharBico(d.dados.aB); if (!b) return toast('Bico não cadastrado.', 'erro'); if (b.lacrado) return toast('Bico LACRADO.', 'erro');
+    if (b.tipo === 'ARLA') r.ar.push({ tipo: 'BICO', bico: b.bico, produto: b.produto, qtd: d.dados.aL, valor: d.dados.aV }); else r.ab.push({ bico: b.bico, produto: b.produto, litros: d.dados.aL, valor: d.dados.aV });
+    if (mini) r.fotos.push({ tipo: 'BOMBA', dados: mini });
+  }
+  try { await api('adicionarItens', { id: c.Id, dados: { abastecimentos: r.ab, arla: r.ar, produtos: r.pr, fotos: r.fotos } }); toast('Adicionado na comanda ' + nCmd(c.Numero) + '.'); telaStatus(); } catch (e) { toast(e.message, 'erro'); }
+}
+
+/* ============ ASSISTENTE "VIA FOTO" ============ */
+function passo(titulo, html, botoes) {
+  return new Promise(res => {
+    let feito = false;
+    const m = abrirModal(titulo, html + `<div class="botoes col" style="margin-top:.8rem">${botoes.map(([v, t, c]) => `<button class="btn ${c || ''}" data-ps="${v}">${t}</button>`).join('')}</div>`, { aoFechar: () => { if (!feito) res(null); } });
+    $$('[data-ps]', m.el).forEach(b => { b.onclick = () => { feito = true; const ret = { v: b.dataset.ps, el: m.el }; const dados = {}; $$('input,select,textarea', m.el).forEach(x => { if (x.id) dados[x.id] = x.value; }); m.fechar(); res({ ...ret, dados }); }; });
+  });
+}
+const fotoPromise = () => new Promise(res => tirarFoto(async (img, mini) => res({ img, mini })));
+async function assistenteFoto(r, guardar, fim) {
+  r.fotos = r.fotos || [];
+  // 1) placa
+  let p = await passo('1. Frente do veículo', '<p>Tire a foto da <b>frente da carreta/veículo</b> mostrando a placa.</p>', [['foto', '📷 Tirar foto da placa', 'btn-oleo'], ['pular', 'Pular (digitar depois)']]);
+  if (!p) return fim();
+  if (p.v === 'foto') {
+    const f = await fotoPromise(); r.fotos = r.fotos.filter(x => x.tipo !== 'PLACA'); r.fotos.unshift({ tipo: 'PLACA', dados: f.mini }); toast('Lendo a placa…');
+    const t = await lerTexto(f.img, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'); const m = normPlaca(t).match(/[A-Z]{3}[0-9][A-Z0-9][0-9]{2}/);
+    const c = await passo('Placa', `<img src="${f.mini}" class="foto-grande" alt="Placa"><div class="campo"><label for="wPl">Placa (confira)</label><input id="wPl" class="placa-in" value="${esc(m ? fmtPlaca(m[0]) : '')}" autocapitalize="characters"></div>`, [['ok', 'Confirmar', 'btn-oleo']]);
+    if (c) r.placa = normPlaca(c.dados.wPl); guardar();
+  }
+  // 2) bomba(s)
+  for (;;) {
+    p = await passo((r.ab.length ? 'Mais abastecimento' : '2. Bomba'), `<p>${r.ab.length ? `Já tem ${r.ab.length} abastecimento(s). ` : ''}Tire a foto do <b>visor da bomba</b> (bico, valor e litros).</p>`, [['foto', '⛽ Tirar foto da bomba', 'btn-oleo'], ['seguir', r.ab.length ? 'Seguir para produtos' : 'Sem abastecimento – seguir']]);
+    if (!p) return fim();
+    if (p.v !== 'foto') break;
+    const f = await fotoPromise(); r.fotos.push({ tipo: 'BOMBA', dados: f.mini }); toast('Lendo a bomba…');
+    const t = await lerTexto(f.img, '0123456789.,'); const nums = (t.match(/\d{1,5}[.,]\d{1,3}/g) || []).map(x => x.replace('.', ','));
+    const c = await passo('Dados da bomba', `<img src="${f.mini}" class="foto-grande" alt="Bomba"><p class="peq">${nums.length ? 'Lido: ' + esc(nums.join(' · ')) + ' – confira.' : 'Não consegui ler; digite.'}</p>
+      <div class="campos"><div class="campo"><label for="wB">Bico</label><input id="wB" inputmode="numeric"></div><div class="campo"><label for="wV">Valor R$</label><input id="wV" inputmode="decimal" value="${esc(nums.find(x => /,\d{2}$/.test(x)) || '')}"></div><div class="campo"><label for="wL">Litros</label><input id="wL" inputmode="decimal" value="${esc(nums.find(x => /,\d{3}$/.test(x)) || '')}"></div>
+      ${S.equipe.some(x => x.Perfil === 'FRENTISTA' && x.Login !== S.user.Login) ? `<div class="campo"><label for="wVd">De quem</label><select id="wVd">${opcoesVendedor('')}</select></div>` : ''}</div>`, [['ok', 'Adicionar abastecimento', 'btn-oleo'], ['descartar', 'Descartar esta foto']]);
+    if (!c || c.v !== 'ok') { r.fotos.pop(); continue; }
+    const b = acharBico(c.dados.wB);
+    if (!b) { toast('Bico não cadastrado – foto descartada.', 'erro'); r.fotos.pop(); continue; }
+    if (b.lacrado) { toast('Bico ' + b.bico + ' LACRADO.', 'erro'); r.fotos.pop(); continue; }
+    if (b.tipo === 'ARLA') r.ar.push({ tipo: 'BICO', bico: b.bico, produto: b.produto, qtd: c.dados.wL || '', valor: c.dados.wV || '' });
+    else r.ab.push({ bico: b.bico, produto: b.produto, litros: c.dados.wL || '', valor: c.dados.wV || '', vendedor: c.dados.wVd || '' });
+    guardar();
+  }
+  // 3) produtos
+  for (;;) {
+    p = await passo('3. Produtos', `<p>${r.pr.length ? `${r.pr.length} produto(s) na comanda. ` : ''}Leia o <b>código de barras</b> do produto.</p>`, [['scan', '📷 Ler código de barras', 'btn-oleo'], ['seguir', 'Sem mais produtos – seguir']]);
+    if (!p) return fim();
+    if (p.v !== 'scan') break;
+    const cod = await escanear(); if (!cod) continue;
+    const pr = S.prodBar[cod] || S.produtos.find(x => x.Codigo === cod);
+    if (!pr) { toast('Código ' + cod + ' não está no cadastro.', 'erro'); continue; }
+    const ok = precoValido(pr);
+    const c = await passo(pr.Nome, `<p class="peq">cód. ${esc(pr.Codigo)} ${ok ? '· ' + esc(brl(pr.Preco)) : ''}</p><div class="campos"><div class="campo"><label for="wQ">Quantidade</label><input id="wQ" inputmode="decimal" value="1"></div>${ok ? '' : '<div class="campo"><label for="wP">Preço un. (desatualizado – digite)</label><input id="wP" inputmode="decimal"></div>'}</div>`,
+      [['meu', 'É tudo meu', 'btn-oleo'], ['dividir', 'Dividir com outro vendedor']]);
+    if (!c) continue;
+    const q = num(c.dados.wQ) || 1, base = { codigo: pr.Codigo, nome: pr.Nome, barras: String(pr.Barras || '').split(/[;,\s]+/)[0] || '', preco: ok ? pr.Preco : (c.dados.wP || ''), precoEm: ok ? pr.PrecoEm : '', precoDigitado: !ok && !!c.dados.wP };
+    if (c.v === 'dividir' && q > 0) {
+      const d = await dividirVenda(q, 'un');
+      if (d) { r.pr.push({ ...base, qtd: String(d.resto), vendedor: '' }, { ...base, qtd: String(d.qtd), vendedor: d.vendedor }); guardar(); continue; }
+    }
+    r.pr.push({ ...base, qtd: String(q), vendedor: '' }); guardar();
+  }
+  // 4) obs
+  const o = await passo('4. Observação', `<div class="campo"><label for="wO">Observação (opcional)</label><textarea id="wO" rows="3">${esc(r.obs || '')}</textarea></div>`, [['ok', 'Revisar e enviar', 'btn-oleo']]);
+  if (o) { r.obs = o.dados.wO || ''; guardar(); }
+  fim();
+  toast('Confira os dados e toque em Enviar comanda.');
+}
+
+/* ============ COMANDAS EM ESPERA (24 h) ============ */
+const chaveEspera = () => `cmd_espera_${S.user.Login}`;
+function lerEspera() { const l = (ls(chaveEspera()) || []).filter(x => Date.now() - x.ts < 24 * 3600000); ls(chaveEspera(), l); return l; }
+function porEmEspera(r) { const l = lerEspera(); l.unshift({ ts: Date.now(), r }); ls(chaveEspera(), l.slice(0, 10)); }
+async function perguntarRascunho() {
+  const n = (S.posto && S.posto.MaxRascunhos) || 2;
+  const abertos = Array.from({ length: n }, (_, i) => 'c' + (i + 1)).filter(k => temConteudo(lerRasc(k)));
+  if (!abertos.length) return null;
+  const k = abertos[0], r = lerRasc(k);
+  return new Promise(res => {
+    let feito = false;
+    const m = abrirModal('Comanda em aberto', `<p>Você tem uma comanda em aberto${r.placa ? ' da placa <b>' + esc(fmtPlaca(r.placa)) + '</b>' : ''} (${r.ab.length} abastecimento(s), ${r.pr.length} produto(s)).</p>
+      <div class="botoes col"><button class="btn btn-oleo" id="rcC">Continuar esta comanda</button><button class="btn" id="rcN">Nova comanda (esta fica em espera por 24 h)</button></div>`, { aoFechar: () => { if (!feito) res(k); } });
+    $('#rcC', m.el).onclick = () => { feito = true; m.fechar(); res(k); };
+    $('#rcN', m.el).onclick = () => { feito = true; porEmEspera(r); ls(chaveRasc(k), null); marcarRascunhos(); m.fechar(); toast('Comanda guardada em espera por 24 h.'); res(k); };
+  });
+}
+function abrirEspera(k) {
+  const l = lerEspera();
+  const m = abrirModal('Comandas em espera', l.length ? `<ul class="cards">${l.map((x, i) => `<li><button class="card linha" data-es="${i}"><b>${x.r.placa ? esc(fmtPlaca(x.r.placa)) : 'sem placa'}</b><span class="peq suave">${x.r.ab.length} abast. · ${x.r.pr.length} prod. · guardada ${new Date(x.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · some em ${Math.max(1, Math.round(24 - (Date.now() - x.ts) / 3600000))} h</span></button></li>`).join('')}</ul>` : '<p class="vazio">Nada em espera.</p>');
+  $$('[data-es]', m.el).forEach(b => { b.onclick = async () => { const atual = lerRasc(k); if (temConteudo(atual)) { if (!await confirmar('A comanda atual vai para a espera. Continuar?', 'Trocar')) return; porEmEspera(atual); } const l2 = lerEspera(); const x = l2.splice(+b.dataset.es, 1)[0]; ls(chaveEspera(), l2); ls(chaveRasc(k), x.r); m.fechar(); telaComanda(k); }; });
 }
 
 /* ============ FOTOS (placa e bomba) ============ */

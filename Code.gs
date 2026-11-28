@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.6.0';
+const VERSAO_SERVIDOR = '1.7.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -12,10 +12,10 @@ const LINHAS_RECENTES = 4000; // comandas/mensagens lidas por clique (as mais no
 const ABAS = {
   Config: ['Chave', 'Valor'],
   Postos: ['Codigo', 'Nome', 'Ativo', 'Bicos', 'BicosArla', 'AlertaAmareloMin', 'AlertaVermelhoMin', 'ImprimirModo', 'ImprimirDestino', 'AgenteNome', 'TrocaPosto',
-    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad'],
+    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda'],
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
-  Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario', 'Fotos'],
+  Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario', 'Fotos', 'Donos'],
   Mensagens: ['Id', 'Posto', 'Data', 'De', 'DeNome', 'DePerfil', 'Para', 'ComandaId', 'ComandaNum', 'Texto', 'LidoPor', 'Participantes'],
   Clientes: ['Codigo', 'Nome', 'Empresa', 'Placas', 'ObsImprimir', 'ObsInterna', 'Postos', 'AtualizadoEm'],
   Produtos: ['Codigo', 'Nome', 'Barras', 'Grupo', 'Postos', 'Preco', 'PrecoEm'],
@@ -27,7 +27,7 @@ const ABAS = {
   Agentes: ['Nome', 'Posto', 'Impressoras', 'Padrao', 'Versao', 'UltimoSinal', 'Computador'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
-const JSON_COLS = ['Fotos', 'BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
+const JSON_COLS = ['Donos', 'Fotos', 'BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
 const PERFIS = ['FRENTISTA', 'CAIXA', 'LIDER', 'GERENTE', 'ADMIN'];
 const NIVEL = { FRENTISTA: 1, CAIXA: 2, LIDER: 3, GERENTE: 4, ADMIN: 5 };
 const ABERTOS = ['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'];
@@ -83,6 +83,7 @@ const ACOES = {
   importarProdutos: [3, importarProdutos_],
   novoPosto: [5, novoPosto_],
   agentes: [2, agentes_],
+  adicionarItens: [1, adicionarItens_],
   fotos: [1, fotos_],
   chaveAgente: [3, chaveAgente_],
   sugerir: [1, sugerir_],
@@ -283,7 +284,7 @@ function bicosDe_(s) {
 function bicosCad_(p) {
   const cad = Array.isArray(p.BicosCad) ? p.BicosCad : jp_(p.BicosCad, []);
   if (cad.length) return cad;
-  return bicosDe_(p.Bicos).concat(bicosDe_(p.BicosArla)).map(b => ({ bico: b.bico, produto: b.produto, preco: 'VISTA', area: /ARLA/i.test(b.produto) ? 'ARLA' : /DIESEL/i.test(b.produto) ? 'DIESEL' : 'OTTO', ilha: '', serie: '', tanque: '', capacidade: '', lacrado: false, motivo: '' }));
+  return bicosDe_(p.Bicos).concat(bicosDe_(p.BicosArla)).map(b => ({ bico: b.bico, produto: b.produto, preco: 'VISTA', area: /ARLA/i.test(b.produto) ? 'ARLA' : /DIESEL/i.test(b.produto) ? 'DIESEL' : 'OTTO', ilha: '', serie: '', tanque: '', tqSistema: '', capacidade: '', lacrado: false, motivo: '' }));
 }
 function pubPosto_(p) {
   return {
@@ -295,7 +296,7 @@ function pubPosto_(p) {
     MaxRascunhos: Math.min(4, Math.max(1, +p.MaxRascunhos || 2)), LinkCaptacao: p.LinkCaptacao || '', TemTeamsCaptacao: !!p.TeamsCaptacao,
     PerguntasCaptacao: String(p.PerguntasCaptacao || PERGUNTAS_PADRAO).split(/\n+/).map(x => x.trim()).filter(Boolean),
     CupomObrigatorio: p.CupomObrigatorio === 'SIM', Precos: Array.isArray(p.Precos) ? p.Precos : jp_(p.Precos, []), PrecosEm: p.PrecosEm || '', PrecosPor: p.PrecosPor || '',
-    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || ''
+    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || '', ModoComanda: ['FOTO', 'MANUAL'].indexOf(p.ModoComanda) >= 0 ? p.ModoComanda : 'AMBOS'
   };
 }
 function doPosto_(lista, cod) { return String(lista || '').trim() === '' || String(lista).split(',').map(s => s.trim()).indexOf(cod) >= 0 || String(lista).trim() === '*'; }
@@ -303,7 +304,7 @@ function doPosto_(lista, cod) { return String(lista || '').trim() === '' || Stri
 /* ================= FRENTISTA ================= */
 function inicio_(u, posto) {
   const produtos = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo)).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Preco: p.Preco, PrecoEm: p.PrecoEm }));
-  const equipe = ler_('Usuarios').filter(x => x.Ativo !== 'NAO' && x.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0).map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil }));
+  const equipe = ler_('Usuarios').filter(x => x.Ativo !== 'NAO' && x.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0).map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '' }));
   return { ok: true, usuario: pubUsuario_(u), posto: pubPosto_(posto), postos: postosDoUsuario_(u).map(pubPosto_), produtos, equipe, versao: VERSAO_SERVIDOR };
 }
 /** Sugestões de cliente pela placa ou nome/empresa. Frentista recebe só nome/empresa. */
@@ -334,7 +335,7 @@ function acharClientes_(postoCod, placa, q, max) {
     .map(x => ({ Codigo: x.c.Codigo, Nome: x.c.Nome, Empresa: x.c.Empresa, ObsImprimir: x.c.ObsImprimir, ObsInterna: x.c.ObsInterna, motivo: x.motivo, pontos: x.p }));
 }
 function limparItens_(d) {
-  const ab = (d.abastecimentos || []).slice(0, 12).map(a => ({ bico: txt_(a.bico, 10), produto: txt_(a.produto, 60), litros: numTxt_(a.litros), valor: numTxt_(a.valor) })).filter(a => a.bico);
+  const ab = (d.abastecimentos || []).slice(0, 12).map(a => ({ bico: txt_(a.bico, 10), produto: txt_(a.produto, 60), litros: numTxt_(a.litros), valor: numTxt_(a.valor), vendedor: txt_(a.vendedor, 40) })).filter(a => a.bico);
   const ar = (d.arla || []).slice(0, 8).map(a => ({ tipo: ['BICO', 'BALDE', 'GRANEL'].indexOf(a.tipo) >= 0 ? a.tipo : 'BICO', bico: txt_(a.bico, 10), qtd: numTxt_(a.qtd), valor: numTxt_(a.valor) })).filter(a => a.tipo !== 'BICO' || a.bico);
   const pr = (d.produtos || []).slice(0, 30).map(p => ({ codigo: txt_(p.codigo, 30), nome: txt_(p.nome, 100), barras: txt_(p.barras, 30), qtd: numTxt_(p.qtd) || '1', preco: numTxt_(p.preco), precoEm: txt_(p.precoEm, 20), precoDigitado: p.precoDigitado ? 'SIM' : '', vendedor: txt_(p.vendedor, 40), vendedorNome: txt_(p.vendedorNome, 60) })).filter(p => p.codigo || p.nome);
   return { ab, ar, pr };
@@ -359,6 +360,8 @@ function criarComanda_(u, posto, req) {
     const cad = {}; ler_('Produtos').forEach(x => { cad[x.Codigo] = x; });
     it.pr.forEach(p => { const x = cad[p.codigo]; if (x) { if (!p.barras) p.barras = String(x.Barras || '').split(/[;,\s]+/)[0] || ''; if (!p.nome) p.nome = x.Nome; } });
     it.pr.forEach(p => { if (!p.vendedor) p.vendedor = u.Login; p.vendedorNome = eq[p.vendedor] || p.vendedorNome || p.vendedor; });
+    it.ab.forEach(a => { if (!a.vendedor) a.vendedor = u.Login; a.vendedorNome = eq[a.vendedor] || a.vendedor; });
+    const donos = [u.Login].concat(it.ab.map(a => a.vendedor)).filter((x, i, l) => x && eq[x] && l.indexOf(x) === i);
     const c = {
       Id: uuid_(), IdLocal: txt_(req.idLocal, 40), Numero: String(numero), Posto: posto.Codigo, Data: dia, CriadoEm: ag,
       Frentista: u.Login, FrentistaNome: u.Nome, Placa: placa, Km: txt_(d.km, 10).replace(/\D/g, ''), Motorista: txt_(d.motorista, 80), Empresa: txt_(d.empresa, 100),
@@ -366,10 +369,9 @@ function criarComanda_(u, posto, req) {
       Sugestao: sug.length ? sug[0] : null, ClienteCodigo: '', ClienteNome: '', ClienteConfirmado: '',
       Status: 'ENVIADA', CaixaLogin: '', CaixaNome: '', AtendimentoEm: '', ConcluidaEm: '', Cupom: '',
       Historico: [{ h: ag, u: u.Nome, e: 'Enviada' }], Copias: [], Impressa: '', ImpressaEm: '', AtualizadoEm: ag,
-      ForaHorario: foraHorario_(u, ag, pubPosto_(posto).ToleranciaEscalaMin)
+      ForaHorario: foraHorario_(u, ag, pubPosto_(posto).ToleranciaEscalaMin), Donos: donos
     };
-    c.Fotos = (d.fotos || []).slice(0, 8).filter(f => /^data:image\/(jpeg|png|webp);base64,/.test(String(f.dados || '')) && String(f.dados).length <= 48000)
-      .map(f => { const id = uuid_(); gravar_('Fotos', { Id: id, Posto: posto.Codigo, ComandaId: c.Id, Tipo: f.tipo === 'PLACA' ? 'PLACA' : f.tipo === 'BOMBA' ? 'BOMBA' : 'OUTRA', CriadoEm: ag, Usuario: u.Login, Dados: String(f.dados) }); return { id, tipo: f.tipo === 'PLACA' ? 'PLACA' : f.tipo === 'BOMBA' ? 'BOMBA' : 'OUTRA' }; });
+    c.Fotos = gravarFotos_(d.fotos, posto, c, u, ag);
     avisarDaCasa_(c, sug.length ? sug[0].Codigo : '', u);
     gravar_('Comandas', c);
     log_(u.Login, 'COMANDA_CRIADA', '#' + numero + ' ' + mascaraPlaca_(placa));
@@ -403,7 +405,7 @@ function pubComanda_(c, u) {
 }
 function minhas_(u, posto) {
   const dia = hoje_(), lim = somaMin_(agora_(), -3 * 24 * 60).slice(0, 10);
-  const l = ler_('Comandas', LINHAS_RECENTES).filter(k => k.Posto === posto.Codigo && k.Frentista === u.Login && (k.Data === dia || (k.Data >= lim && ABERTOS.indexOf(k.Status) >= 0)));
+  const l = ler_('Comandas', LINHAS_RECENTES).filter(k => k.Posto === posto.Codigo && ehDono_(k, u) && (k.Data === dia || (k.Data >= lim && ABERTOS.indexOf(k.Status) >= 0)));
   return { ok: true, lista: l.reverse().map(k => pubComanda_(k, u)), posto: pubPosto_(posto) };
 }
 function acharComanda_(id) { return ler_('Comandas', LINHAS_RECENTES * 3).find(k => k.Id === id); }
@@ -413,7 +415,7 @@ function obsExtra_(u, posto, req) {
   return comTrava_(() => {
     const c = acharComanda_(req.id);
     if (!c || c.Posto !== posto.Codigo) return { erro: 'Comanda não encontrada.' };
-    if (u.Perfil === 'FRENTISTA' && c.Frentista !== u.Login) return { erro: 'Esta comanda não é sua.' };
+    if (u.Perfil === 'FRENTISTA' && !ehDono_(c, u)) return { erro: 'Esta comanda não é sua.' };
     const ag = agora_();
     const para = /^(TODOS|CAIXA|LIDER|LIDER_CAIXA|LIDER_PISTA|GERENTE)$/.test(String(req.para || '')) ? req.para : '';
     c.ObsExtras.push({ h: ag, u: u.Nome, t, para });
@@ -606,10 +608,38 @@ function agentesOnline_(posto) {
   const ag = agora_();
   return ler_('Agentes').filter(a => a.Posto === posto).map(a => ({ Nome: a.Nome, Impressoras: jp_(a.Impressoras, []), Padrao: a.Padrao, Versao: a.Versao, UltimoSinal: a.UltimoSinal, online: minEntre_(a.UltimoSinal, ag) <= 2 }));
 }
+function gravarFotos_(lista, posto, c, u, ag) {
+  return (lista || []).slice(0, 8).filter(f => /^data:image\/(jpeg|png|webp);base64,/.test(String(f.dados || '')) && String(f.dados).length <= 48000)
+    .map(f => { const id = uuid_(), tipo = f.tipo === 'PLACA' ? 'PLACA' : f.tipo === 'BOMBA' ? 'BOMBA' : 'OUTRA'; gravar_('Fotos', { Id: id, Posto: posto.Codigo, ComandaId: c.Id, Tipo: tipo, CriadoEm: ag, Usuario: u.Login, Dados: String(f.dados) }); return { id, tipo }; });
+}
+const ehDono_ = (c, u) => c.Frentista === u.Login || (c.Donos || []).indexOf(u.Login) >= 0;
+/** Outro frentista (ou o caixa) acrescenta abastecimento/produto na mesma comanda. */
+function adicionarItens_(u, posto, req) {
+  const d = req.dados || {}, it = limparItens_(d);
+  if (!it.ab.length && !it.ar.length && !it.pr.length && !(d.fotos || []).length) return { erro: 'Nada para adicionar.' };
+  return comTrava_(() => {
+    const c = acharComanda_(req.id);
+    if (!c || c.Posto !== posto.Codigo) return { erro: 'Comanda não encontrada.' };
+    if (u.Perfil === 'FRENTISTA' && !ehDono_(c, u)) return { erro: 'Esta comanda não é sua.' };
+    if (c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA') return { erro: 'Comanda já ' + c.Status.toLowerCase() + '.' };
+    const eq = {}; ler_('Usuarios').forEach(x => { eq[x.Login] = x.Nome; });
+    const vend = u.Perfil === 'FRENTISTA' ? u.Login : '';
+    it.ab.forEach(a => { a.vendedor = a.vendedor || vend || c.Frentista; a.vendedorNome = eq[a.vendedor] || a.vendedor; });
+    it.pr.forEach(p => { p.vendedor = p.vendedor || vend || c.Frentista; p.vendedorNome = eq[p.vendedor] || p.vendedor; });
+    const ag = agora_();
+    c.Abastecimentos = c.Abastecimentos.concat(it.ab); c.Arla = c.Arla.concat(it.ar); c.Produtos = c.Produtos.concat(it.pr);
+    c.Fotos = (c.Fotos || []).concat(gravarFotos_(d.fotos, posto, c, u, ag));
+    c.Donos = (c.Donos || [c.Frentista]); if (vend && c.Donos.indexOf(vend) < 0) c.Donos.push(vend);
+    c.Historico.push({ h: ag, u: u.Nome, e: 'Itens adicionados (' + (it.ab.length + it.ar.length + it.pr.length) + ')' });
+    c.AtualizadoEm = ag;
+    gravar_('Comandas', c);
+    return { ok: true, comanda: pubComanda_(c, u) };
+  });
+}
 function fotos_(u, posto, req) {
   const c = acharComanda_(req.id);
   if (!c || c.Posto !== posto.Codigo) return { erro: 'Comanda não encontrada.' };
-  if (u.Perfil === 'FRENTISTA' && c.Frentista !== u.Login) return { erro: 'Esta comanda não é sua.' };
+  if (u.Perfil === 'FRENTISTA' && !ehDono_(c, u)) return { erro: 'Esta comanda não é sua.' };
   return { ok: true, lista: ler_('Fotos', 5000).filter(f => f.ComandaId === c.Id).map(f => ({ Tipo: f.Tipo, CriadoEm: f.CriadoEm, Dados: f.Dados })) };
 }
 function agentes_(u, posto) { return { ok: true, lista: agentesOnline_(posto.Codigo) }; }
@@ -674,7 +704,7 @@ function visivel_(m, u) {
 function novidades_(u, posto) {
   const msgs = ler_('Mensagens', 300).filter(m => m.Posto === posto.Codigo && m.De !== u.Login && visivel_(m, u) && String(m.LidoPor).split(',').indexOf(u.Login) < 0);
   const ult = msgs.length ? msgs[msgs.length - 1] : null;
-  const cs = ler_('Comandas', 1500).filter(k => k.Posto === posto.Codigo && (u.Perfil !== 'FRENTISTA' || k.Frentista === u.Login) && (k.Data === hoje_() || ABERTOS.indexOf(k.Status) >= 0));
+  const cs = ler_('Comandas', 1500).filter(k => k.Posto === posto.Codigo && (u.Perfil !== 'FRENTISTA' || ehDono_(k, u)) && (k.Data === hoje_() || ABERTOS.indexOf(k.Status) >= 0));
   const assinatura = cs.map(k => k.Id + k.Status + k.AtualizadoEm).join('|');
   let h = 0; for (let i = 0; i < assinatura.length; i++) h = (h * 31 + assinatura.charCodeAt(i)) | 0;
   return { ok: true, versao: VERSAO_SERVIDOR, mudou: String(h), enviadas: cs.filter(k => k.Status === 'ENVIADA').length, ultimaEnviada: (cs.filter(k => k.Status === 'ENVIADA').pop() || {}).Id || '',
@@ -698,14 +728,14 @@ function enviarMensagem_(u, posto, req) {
   if (!/^(TODOS|CAIXA|LIDER|LIDER_CAIXA|LIDER_PISTA|GERENTE|U:[\w.\-]+)$/.test(para)) return { erro: 'Destino inválido.' };
   let c = null;
   if (req.comandaId) { c = acharComanda_(req.comandaId); if (c && c.Posto !== posto.Codigo) c = null; }
-  if (c && u.Perfil === 'FRENTISTA' && c.Frentista !== u.Login) return { erro: 'Esta comanda não é sua.' };
+  if (c && u.Perfil === 'FRENTISTA' && !ehDono_(c, u)) return { erro: 'Esta comanda não é sua.' };
   comTrava_(() => novaMensagem_(u, posto.Codigo, c ? 'COMANDA' : para, t, c));
   return mensagens_(u, posto, req);
 }
 function novaMensagem_(u, postoCod, para, texto, c) {
   let part = '';
   if (para === 'COMANDA' && c) {
-    const p = {}; [c.Frentista, c.CaixaLogin, u.Login].filter(Boolean).forEach(x => { p[x] = 1; });
+    const p = {}; [c.Frentista, c.CaixaLogin, u.Login].concat(c.Donos || []).filter(Boolean).forEach(x => { p[x] = 1; });
     ler_('Mensagens', 600).filter(m => m.ComandaId === c.Id && m.Para === 'COMANDA').forEach(m => String(m.Participantes).split(',').concat([m.De]).filter(Boolean).forEach(x => { p[x] = 1; }));
     part = Object.keys(p).join(',');
   }
@@ -776,7 +806,7 @@ function salvarPosto_(u, posto, req) {
     if (Array.isArray(d.BicosCad)) {
       const vistos = {};
       p.BicosCad = d.BicosCad.slice(0, 60).map(b => ({ bico: txt_(b.bico, 6), produto: txt_(b.produto, 60), preco: b.preco === 'PRAZO' ? 'PRAZO' : 'VISTA', area: ['OTTO', 'DIESEL', 'ARLA'].indexOf(b.area) >= 0 ? b.area : 'OTTO',
-        ilha: txt_(b.ilha, 10), serie: txt_(b.serie, 40), tanque: txt_(b.tanque, 30), capacidade: numTxt_(b.capacidade), lacrado: !!b.lacrado, motivo: txt_(b.motivo, 200) }))
+        ilha: txt_(b.ilha, 10), serie: txt_(b.serie, 40), tanque: txt_(b.tanque, 30), tqSistema: txt_(b.tqSistema, 30), capacidade: numTxt_(b.capacidade), lacrado: !!b.lacrado, motivo: txt_(b.motivo, 200) }))
         .filter(b => b.bico && !vistos[b.bico.replace(/^0+/, '')] && (vistos[b.bico.replace(/^0+/, '')] = 1));
       p.Bicos = p.BicosCad.map(b => b.bico + '=' + b.produto).join(';'); p.BicosArla = '';
       log_(u.Login, 'BICOS', p.BicosCad.map(b => b.bico + (b.lacrado ? ' LACRADO' : '')).join(','));
@@ -784,6 +814,7 @@ function salvarPosto_(u, posto, req) {
     if ('MaxRascunhos' in d) p.MaxRascunhos = String(Math.max(1, Math.min(4, parseInt(d.MaxRascunhos, 10) || 2)));
     if (['RESUMIDA', 'COMPLETA'].indexOf(d.ImpressaoFormato) >= 0) p.ImpressaoFormato = d.ImpressaoFormato;
     if (['AMBOS', 'BIPE', 'FALA', 'NAO'].indexOf(d.SomAviso) >= 0) p.SomAviso = d.SomAviso;
+    if (['FOTO', 'MANUAL', 'AMBOS'].indexOf(d.ModoComanda) >= 0) p.ModoComanda = d.ModoComanda;
     if ('CupomObrigatorio' in d) p.CupomObrigatorio = d.CupomObrigatorio === 'SIM' ? 'SIM' : 'NAO';
     if (['NAO', 'AO_ENVIAR', 'AO_ABRIR'].indexOf(d.ImprimirModo) >= 0) p.ImprimirModo = d.ImprimirModo;
     if (['CAIXA', 'AGENTE'].indexOf(d.ImprimirDestino) >= 0) p.ImprimirDestino = d.ImprimirDestino;
