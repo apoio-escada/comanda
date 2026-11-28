@@ -447,7 +447,7 @@ async function telaFila(manterAtual, silencioso) {
 }
 const bicosTxt = c => (c.Bicos || []).length ? c.Bicos.map(b => `<span class="bico-num">${esc(b)}</span>`).join('') : '<span class="bico-num sem">—</span>';
 function desenharFila() {
-  const F = { abertas: ['Abertas', c => c.Status === 'ENVIADA' || c.Status === 'EM_ATENDIMENTO'], pend: ['Pendentes', c => c.Status === 'PENDENTE'], conc: ['Concluídas', c => c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA'], todas: ['Todas', () => true] };
+  const F = { abertas: ['Abertas', c => c.Status === 'ENVIADA' || c.Status === 'EM_ATENDIMENTO'], minhas: ['Minhas', c => c.CaixaNome === S.user.Nome && ABERTOS.includes(c.Status)], pend: ['Pendentes', c => c.Status === 'PENDENTE'], conc: ['Concluídas', c => c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA'], todas: ['Todas', () => true] };
   const q = (S.busca || '').trim();
   let l = S.lista.filter(F[S.filtro][1]);
   if (q) {
