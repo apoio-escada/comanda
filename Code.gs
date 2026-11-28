@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.5.0';
+const VERSAO_SERVIDOR = '1.6.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -15,7 +15,7 @@ const ABAS = {
     'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad'],
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
-  Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario'],
+  Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario', 'Fotos'],
   Mensagens: ['Id', 'Posto', 'Data', 'De', 'DeNome', 'DePerfil', 'Para', 'ComandaId', 'ComandaNum', 'Texto', 'LidoPor', 'Participantes'],
   Clientes: ['Codigo', 'Nome', 'Empresa', 'Placas', 'ObsImprimir', 'ObsInterna', 'Postos', 'AtualizadoEm'],
   Produtos: ['Codigo', 'Nome', 'Barras', 'Grupo', 'Postos', 'Preco', 'PrecoEm'],
@@ -23,10 +23,11 @@ const ABAS = {
   Acompanhar: ['Id', 'Posto', 'Login', 'Nome', 'ClienteCodigo', 'ClienteNome', 'Placas', 'Lembrete', 'Ativo', 'CriadoEm'],
   Acessos: ['Id', 'Login', 'Nome', 'Perfil', 'Posto', 'Inicio', 'UltimoSinal', 'Aparelho'],
   Impressoes: ['Id', 'Posto', 'App', 'Titulo', 'Html', 'Formato', 'AlturaMm', 'Agente', 'Impressora', 'Status', 'CriadoEm', 'Usuario', 'PegoEm', 'PegoPor', 'ConcluidoEm', 'Erro'],
+  Fotos: ['Id', 'Posto', 'ComandaId', 'Tipo', 'CriadoEm', 'Usuario', 'Dados'],
   Agentes: ['Nome', 'Posto', 'Impressoras', 'Padrao', 'Versao', 'UltimoSinal', 'Computador'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
-const JSON_COLS = ['BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
+const JSON_COLS = ['Fotos', 'BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
 const PERFIS = ['FRENTISTA', 'CAIXA', 'LIDER', 'GERENTE', 'ADMIN'];
 const NIVEL = { FRENTISTA: 1, CAIXA: 2, LIDER: 3, GERENTE: 4, ADMIN: 5 };
 const ABERTOS = ['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'];
@@ -82,6 +83,7 @@ const ACOES = {
   importarProdutos: [3, importarProdutos_],
   novoPosto: [5, novoPosto_],
   agentes: [2, agentes_],
+  fotos: [1, fotos_],
   chaveAgente: [3, chaveAgente_],
   sugerir: [1, sugerir_],
   criarComanda: [1, criarComanda_],
@@ -366,6 +368,8 @@ function criarComanda_(u, posto, req) {
       Historico: [{ h: ag, u: u.Nome, e: 'Enviada' }], Copias: [], Impressa: '', ImpressaEm: '', AtualizadoEm: ag,
       ForaHorario: foraHorario_(u, ag, pubPosto_(posto).ToleranciaEscalaMin)
     };
+    c.Fotos = (d.fotos || []).slice(0, 8).filter(f => /^data:image\/(jpeg|png|webp);base64,/.test(String(f.dados || '')) && String(f.dados).length <= 48000)
+      .map(f => { const id = uuid_(); gravar_('Fotos', { Id: id, Posto: posto.Codigo, ComandaId: c.Id, Tipo: f.tipo === 'PLACA' ? 'PLACA' : f.tipo === 'BOMBA' ? 'BOMBA' : 'OUTRA', CriadoEm: ag, Usuario: u.Login, Dados: String(f.dados) }); return { id, tipo: f.tipo === 'PLACA' ? 'PLACA' : f.tipo === 'BOMBA' ? 'BOMBA' : 'OUTRA' }; });
     avisarDaCasa_(c, sug.length ? sug[0].Codigo : '', u);
     gravar_('Comandas', c);
     log_(u.Login, 'COMANDA_CRIADA', '#' + numero + ' ' + mascaraPlaca_(placa));
@@ -433,6 +437,7 @@ function resumo_(k) {
     Status: k.Status, CaixaNome: k.CaixaNome, AtendimentoEm: k.AtendimentoEm, ConcluidaEm: k.ConcluidaEm, Impressa: k.Impressa, Cupom: k.Cupom,
     Itens: (k.Abastecimentos || []).length + (k.Arla || []).length + (k.Produtos || []).length, TemSugestao: !!k.Sugestao,
     Bicos: (k.Abastecimentos || []).map(a => a.bico).concat((k.Arla || []).filter(a => a.tipo === 'BICO').map(a => a.bico)).filter((b, i, l) => b && l.indexOf(b) === i),
+    NFotos: (k.Fotos || []).length,
     Litros: (k.Abastecimentos || []).reduce((s, a) => s + (+a.litros || 0), 0),
     Pendencia: k.Status === 'PENDENTE' ? ((k.Historico || []).filter(h => h.e === 'Pendente').pop() || {}).t || '' : ''
   };
@@ -600,6 +605,12 @@ function enfileirarAgente_(c, posto, u, op) {
 function agentesOnline_(posto) {
   const ag = agora_();
   return ler_('Agentes').filter(a => a.Posto === posto).map(a => ({ Nome: a.Nome, Impressoras: jp_(a.Impressoras, []), Padrao: a.Padrao, Versao: a.Versao, UltimoSinal: a.UltimoSinal, online: minEntre_(a.UltimoSinal, ag) <= 2 }));
+}
+function fotos_(u, posto, req) {
+  const c = acharComanda_(req.id);
+  if (!c || c.Posto !== posto.Codigo) return { erro: 'Comanda não encontrada.' };
+  if (u.Perfil === 'FRENTISTA' && c.Frentista !== u.Login) return { erro: 'Esta comanda não é sua.' };
+  return { ok: true, lista: ler_('Fotos', 5000).filter(f => f.ComandaId === c.Id).map(f => ({ Tipo: f.Tipo, CriadoEm: f.CriadoEm, Dados: f.Dados })) };
 }
 function agentes_(u, posto) { return { ok: true, lista: agentesOnline_(posto.Codigo) }; }
 function chaveAgente_(u, posto, req) {
