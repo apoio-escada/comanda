@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.2.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.3.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -158,6 +158,7 @@ function abas() {
   const p = (S.user || {}).Perfil;
   if (p === 'FRENTISTA') { const n = (S.posto && S.posto.MaxRascunhos) || 2; return Array.from({ length: n }, (_, i) => ['c' + (i + 1), '📝', n > 2 ? 'Cmd ' + (i + 1) : 'Comanda ' + (i + 1)]).concat([['status', '📋', 'Status'], ['chat', '💬', 'Chat']]); }
   const l = [['fila', '🧾', 'Comandas'], ['chat', '💬', 'Chat']];
+  if (nivel() >= 3) l.push(['precos', '💲', 'Preços']);
   if (nivel() >= 3) l.push(['painel', '📊', 'Painel']);
   if (nivel() >= 3) l.push(['ajustes', '⚙️', 'Ajustes']);
   return l;
@@ -179,9 +180,10 @@ function marcarBadge() { const b = $('#bChat'); if (!b) return; b.textContent = 
 function marcarRascunhos() { ['c1', 'c2', 'c3', 'c4'].forEach(k => { const p = $('#p' + k); if (p) p.classList.toggle('oculto', !temConteudo(lerRasc(k))); }); }
 function menuConta() {
   const m = abrirModal('Conta', `<p><b>${esc(S.user.Nome)}</b><br><span class="suave">${esc(NOME_PERFIL[S.user.Perfil])} · ${esc(S.user.Login)}</span></p><div class="botoes col">
-    <button class="btn" id="mAvisos">🔔 Avisos e som neste aparelho</button>${nivel() >= 2 ? '<button class="btn" id="mImpr">🖨️ Impressão neste computador</button>' : ''}
+    <button class="btn" id="mAvisos">🔔 Avisos e som neste aparelho</button>${nivel() >= 2 ? '<button class="btn" id="mCasa">⭐ Meus clientes da casa</button>' : ''}${nivel() >= 2 ? '<button class="btn" id="mImpr">🖨️ Impressão neste computador</button>' : ''}
     <button class="btn" id="mSenha">${S.user.Perfil === 'FRENTISTA' ? 'Trocar meu PIN' : 'Trocar minha senha'}</button><button class="btn" id="mSair">Sair</button></div><p class="suave peq">Comanda v${VERSAO}</p>`);
   $('#mAvisos', m.el).onclick = () => { m.fechar(); configurarAvisos(); };
+  if ($('#mCasa', m.el)) $('#mCasa', m.el).onclick = () => { m.fechar(); meusDaCasa(); };
   if ($('#mImpr', m.el)) $('#mImpr', m.el).onclick = () => { m.fechar(); configurarImpressao(); };
   $('#mSenha', m.el).onclick = () => { m.fechar(); telaTrocarSenha(false); };
   $('#mSair', m.el).onclick = () => { m.fechar(); sair(); };
@@ -189,7 +191,7 @@ function menuConta() {
 function ir(tela) {
   S.tela = tela;
   $$('#nav button').forEach(b => b.classList.toggle('ativo', b.dataset.tela === tela));
-  const f = { c1: () => telaComanda('c1'), c2: () => telaComanda('c2'), c3: () => telaComanda('c3'), c4: () => telaComanda('c4'), status: telaStatus, chat: telaChat, fila: telaFila, painel: telaPainel, ajustes: telaAjustes }[tela];
+  const f = { c1: () => telaComanda('c1'), c2: () => telaComanda('c2'), c3: () => telaComanda('c3'), c4: () => telaComanda('c4'), status: telaStatus, chat: telaChat, fila: telaFila, painel: telaPainel, ajustes: telaAjustes, precos: telaPrecos }[tela];
   Promise.resolve(f && f()).catch(e => toast(e.message, 'erro'));
 }
 
@@ -282,6 +284,7 @@ function telaComanda(k) {
       <div class="campo"><label for="cMot">Motorista</label><input id="cMot" autocapitalize="words" value="${esc(r.motorista)}"></div>
       <div class="campo"><label for="cEmp">Empresa (se houver)</label><input id="cEmp" autocomplete="off" value="${esc(r.empresa)}"></div>
     </div><div id="cSug"></div></div>
+    ${avisoPix()}
     <div class="bloco"><h2>Abastecimento</h2>
       <div class="linha-busca"><input id="cBico" inputmode="numeric" placeholder="Nº do bico" aria-label="Número do bico" class="bico-in"><button class="btn btn-oleo" id="cBicoOk">Adicionar bico</button></div>
       <p class="suave peq">Digite o nº do bico. Litros e valor são opcionais. Use <b>+ litros</b> para somar outro abastecimento no mesmo bico.</p>
@@ -313,7 +316,7 @@ function telaComanda(k) {
     r.ab.forEach((a, i) => { let g = grupos.find(x => x.bico === a.bico); if (!g) grupos.push(g = { bico: a.bico, produto: a.produto, idx: [] }); g.idx.push(i); });
     $('#cAb').innerHTML = grupos.map(g => `<div class="item"><div class="item-cab"><span class="bico-num">${esc(g.bico)}</span><b>${esc(g.produto || 'Bico ' + g.bico)}</b></div>
       ${g.idx.map((i, n) => `<div class="dupla linha-ab"><label>${n ? '+ Litros' : 'Litros'}<input data-abl="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].litros))}"></label><label>Valor R$<span class="com-x"><input data-abv="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].valor))}"><button class="btn-link rm" data-rmab="${i}" aria-label="Remover">×</button></span></label></div>`).join('')}
-      <button class="btn btn-peq" data-mais-ab="${esc(g.bico)}">+ litros neste bico</button></div>`).join('');
+      ${precoLinha(g.produto)}<button class="btn btn-peq" data-mais-ab="${esc(g.bico)}">+ litros neste bico</button></div>`).join('');
     $$('[data-rmab]').forEach(b => { b.onclick = () => { r.ab.splice(+b.dataset.rmab, 1); guardar(); desenharAb(); }; });
     $$('[data-abl]').forEach(x => { x.oninput = () => { r.ab[+x.dataset.abl].litros = x.value; guardar(); }; });
     $$('[data-abv]').forEach(x => { x.oninput = () => { r.ab[+x.dataset.abv].valor = x.value; guardar(); }; });
@@ -502,7 +505,7 @@ function desenharDetalhe(c, ocupada) {
         <div class="linha-busca"><input id="dCod" inputmode="numeric" placeholder="Código do cliente" value="${esc(cli ? cli.Codigo : '')}"><input id="dCodNome" placeholder="Nome (só se for cadastro novo)"><button class="btn btn-peq btn-oleo" id="dConf">${cli && cli.confirmado ? 'Trocar' : 'Confirmar'}</button>${cli && !cli.confirmado ? '<button class="btn btn-peq" id="dNao">Não é</button>' : ''}</div>
       </div>
       <div class="campos-cp">${campos.map(([r, v]) => `<div class="cp"><span class="rot">${esc(r)}</span><span class="val">${v ? esc(r === 'Placa' ? fmtPlaca(v) : v) : '<span class="suave">—</span>'}</span>${v ? `<button class="btn btn-peq ${copiados.has(r) ? 'copiado' : ''}" data-cp="${esc(v)}" data-campo="${esc(r)}">Copiar</button>` : '<span></span>'}</div>`).join('')}</div>
-      ${itensHtml(c, true)}
+      ${avisoPix()}${itensHtml(c, true)}${precosHtml((c.Abastecimentos || []).map(a => a.produto).concat((c.Arla || []).map(a => a.produto || 'ARLA')))}
       ${c.Obs || (c.ObsExtras || []).length ? `<div class="obs"><b>Obs.:</b> ${esc(c.Obs)}${(c.ObsExtras || []).map(o => `<p class="peq">+ ${hora(o.h)} ${esc(o.u)}${o.para ? ' → ' + esc(NOME_PARA[o.para] || o.para) : ''}: ${esc(o.t)}</p>`).join('')}</div>` : ''}
     </div>
     <div class="botoes acoes">
@@ -514,6 +517,7 @@ function desenharDetalhe(c, ocupada) {
       ${c.Status === 'CONCLUIDA' && nivel() >= 3 ? '<button class="btn" id="dReabrir">Reabrir</button>' : ''}
       ${c.Status !== 'CANCELADA' && nivel() >= 3 ? '<button class="btn btn-link" id="dCanc">Cancelar comanda</button>' : ''}
       <button class="btn" id="dMsg">💬 Chat</button>
+      <button class="btn" id="dCasa">⭐ Cliente da casa</button>
     </div>
     <details class="hist"><summary>Histórico${nivel() >= 3 ? ' e cópias' : ''}</summary><ul>${(c.Historico || []).map(h => `<li>${hora(h.h)} – ${esc(h.u)}: ${esc(h.e)}${h.t ? ' – ' + esc(h.t) : ''}</li>`).join('')}</ul>
       ${nivel() >= 3 && (c.Copias || []).length ? `<p class="peq"><b>Copiado:</b> ${(c.Copias || []).map(x => `${hora(x.h)} ${esc(x.u)} ${esc(x.c)}`).join(' · ')}</p>` : ''}</details>`;
@@ -527,11 +531,12 @@ function desenharDetalhe(c, ocupada) {
   if ($('#dRetomar')) $('#dRetomar').onclick = acao('reabrir', {}, 'Pendência retomada.');
   if ($('#dReabrir')) $('#dReabrir').onclick = acao('reabrir', {}, 'Comanda reaberta.');
   if ($('#dPend')) $('#dPend').onclick = async e => { const t = await perguntarTexto('Pendência', 'O que aconteceu? (todos serão avisados no chat)', { botao: 'Marcar pendente' }); if (t) acao('pendente', { obs: t }, 'Marcada como pendente.')(e); };
-  if ($('#dConc')) $('#dConc').onclick = async e => { const t = await perguntarTexto('Concluir comanda', 'Nº do cupom no B2Click (opcional)', { obrig: false, area: false, numerico: true, botao: 'Concluir' }); if (t !== null) acao('concluir', { cupom: t }, `Comanda concluída.`)(e); };
+  if ($('#dConc')) $('#dConc').onclick = async e => { const ob = !!S.posto.CupomObrigatorio; const t = await perguntarTexto('Concluir comanda', 'Nº do cupom no B2Click' + (ob ? '' : ' (opcional – pode deixar em branco)'), { obrig: ob, area: false, numerico: true, botao: '✔ Concluir' }); if (t !== null) acao('concluir', { cupom: t }, `Comanda concluída.`)(e); };
   if ($('#dCanc')) $('#dCanc').onclick = async e => { const t = await perguntarTexto('Cancelar comanda', 'Motivo do cancelamento', { botao: 'Cancelar comanda' }); if (t) acao('cancelar', { motivo: t }, 'Comanda cancelada.')(e); };
   $('#dObs').onclick = () => obsComanda(c);
   $('#dImpr').onclick = e => ocupado(e.currentTarget, () => imprimirComanda(id, false));
   $('#dMsg').onclick = () => { S.chatComanda = c; ir('chat'); };
+  $('#dCasa').onclick = () => formDaCasa({ ClienteCodigo: cli ? cli.Codigo : '', ClienteNome: cli ? cli.Nome : (c.Empresa || ''), Placas: c.Placa || '' });
 }
 const NOME_PARA = { COMANDA: 'conversa da comanda', TODOS: 'Todos', CAIXA: 'Caixas', LIDER: 'Líderes', LIDER_CAIXA: 'Líder de caixa', LIDER_PISTA: 'Líder de pista', GERENTE: 'Gerente' };
 function obsComanda(c) {
@@ -626,7 +631,7 @@ async function telaPainel(de, ate) {
   ls('cmd_tela_' + S.user.Login, 'painel');
   const hoje = new Date(agoraMs()).toISOString().slice(0, 10);
   const aba = S.painelAba || 'comandas';
-  const tabs = `<div class="abas">${[['comandas', 'Comandas'], ['captacoes', 'Possíveis captações'], ['acessos', 'Acessos', 4]].filter(x => !x[2] || nivel() >= x[2]).map(([k, n]) => `<button data-pa="${k}" class="${k === aba ? 'ativo' : ''}">${n}</button>`).join('')}</div>`;
+  const tabs = `<div class="abas">${[['comandas', 'Comandas'], ['captacoes', 'Possíveis captações'], ['acessos', 'Acessos', 3]].filter(x => !x[2] || nivel() >= x[2]).map(([k, n]) => `<button data-pa="${k}" class="${k === aba ? 'ativo' : ''}">${n}</button>`).join('')}</div>`;
   const ligar = () => $$('[data-pa]').forEach(b => { b.onclick = () => { S.painelAba = b.dataset.pa; telaPainel(); }; });
   if (aba !== 'comandas') { V(`<div class="cab"><h1>Painel</h1></div>${tabs}<div id="pnl"></div>`); ligar(); return aba === 'captacoes' ? painelCaptacoes($('#pnl')) : painelAcessos($('#pnl')); }
   de = de || S.painelDe || hoje; ate = ate || de; S.painelDe = de;
@@ -651,9 +656,9 @@ async function telaPainel(de, ate) {
 /* ============ AJUSTES ============ */
 async function telaAjustes(aba) {
   ls('cmd_tela_' + S.user.Login, 'ajustes');
-  aba = aba || S.abaAjustes || (nivel() >= 4 ? 'posto' : 'clientes');
+  aba = aba || S.abaAjustes || 'posto';
   S.abaAjustes = aba;
-  const A = [['posto', 'Posto', 4], ['usuarios', 'Usuários', 4], ['clientes', 'Clientes', 3], ['produtos', 'Produtos', 3]].filter(x => nivel() >= x[2]);
+  const A = [['posto', 'Posto', 3], ['usuarios', 'Usuários', 3], ['clientes', 'Clientes', 3], ['produtos', 'Produtos', 3]].filter(x => nivel() >= x[2]);
   V(`<div class="cab"><h1>Ajustes</h1></div><div class="abas">${A.map(([k, n]) => `<button data-a="${k}" class="${k === aba ? 'ativo' : ''}">${n}</button>`).join('')}</div><div id="aj"><p class="vazio">Carregando…</p></div>`);
   $$('[data-a]').forEach(b => { b.onclick = () => telaAjustes(b.dataset.a); });
   await ({ posto: ajPosto, usuarios: ajUsuarios, clientes: ajClientes, produtos: ajProdutos }[aba])();
@@ -674,6 +679,7 @@ function ajPosto() {
     <div class="campo"><label for="aSom">Som padrão dos avisos</label>${sel('aSom', [['AMBOS', 'Bipe + fala "comanda"'], ['BIPE', 'Só bipe'], ['FALA', 'Só fala'], ['NAO', 'Sem som']], p.SomAviso)}</div>
     <div class="campo"><label for="aRas">Comandas em montagem por frentista</label>${sel('aRas', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], p.MaxRascunhos)}</div>
     <div class="campo"><label for="aPv">Preço do produto vale por (horas)</label><input id="aPv" inputmode="numeric" value="${esc(p.PrecoValidadeHoras)}"></div>
+    <div class="campo"><label for="aCup">Nº do cupom ao concluir</label>${sel('aCup', [['NAO', 'Opcional'], ['SIM', 'Obrigatório']], p.CupomObrigatorio ? 'SIM' : 'NAO')}</div>
     <div class="campo"><label for="aTol">Tolerância da escala (min)</label><input id="aTol" inputmode="numeric" value="${esc(p.ToleranciaEscalaMin)}"></div>
   </div></div>
   <div class="bloco"><h2>Impressão (padrão do posto)</h2><div class="campos">
@@ -691,7 +697,7 @@ function ajPosto() {
   <div class="botoes fim">${nivel() >= 5 ? '<button class="btn" id="aNovo">+ Novo posto</button>' : ''}<button class="btn btn-oleo" id="aSalvar">Salvar</button></div>`;
   $('#aSalvar').onclick = e => ocupado(e.currentTarget, async () => {
     const lin = s => s.split('\n').map(x => x.trim()).filter(Boolean).join(';');
-    const dados = { Nome: $('#aNome').value, Bicos: lin($('#aBicos').value), BicosArla: lin($('#aArla').value), AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value,
+    const dados = { Nome: $('#aNome').value, Bicos: lin($('#aBicos').value), BicosArla: lin($('#aArla').value), AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value,
       ImprimirModo: $('#aModo').value, ImprimirDestino: $('#aDest').value, ImpressaoFormato: $('#aFmt').value, AgenteNome: $('#aAg').value, TrocaPosto: $('#aTr').value, LinkCaptacao: $('#aLk').value.trim(), PerguntasCaptacao: $('#aPg').value };
     if ($('#aTm').value.trim()) dados.TeamsCaptacao = $('#aTm').value.trim();
     const j = await api('salvarPosto', { dados });
@@ -760,10 +766,10 @@ async function ajClientes(q) {
 }
 async function ajProdutos(q) {
   const j = await api('produtos', { q: q || '' });
-  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Produtos</h2><div class="botoes">${nivel() >= 4 ? '<button class="btn btn-peq btn-oleo" id="prArq">📄 Subir arquivo (Excel/CSV)</button><button class="btn btn-peq" id="prImp">Importar do Troca de Óleo</button><button class="btn btn-peq" id="prNovo">+ Novo</button>' : ''}</div></div>
+  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Produtos</h2><div class="botoes">${nivel() >= 3 ? '<button class="btn btn-peq btn-oleo" id="prArq">📄 Subir arquivo (Excel/CSV)</button><button class="btn btn-peq" id="prImp">Importar do Troca de Óleo</button><button class="btn btn-peq" id="prNovo">+ Novo</button>' : ''}</div></div>
     <input id="prQ" type="search" placeholder="Buscar por nome, código ou código de barras" value="${esc(q || '')}">
     <p class="suave peq">${j.total} produto(s)${j.total > 100 ? ' – mostrando 100' : ''}.</p>
-    <div class="rolar"><table class="tab"><thead><tr><th>Código</th><th>Nome</th><th>Código de barras</th><th>Grupo</th><th class="r">Preço</th><th>Atualizado</th></tr></thead><tbody>${j.lista.map((p, i) => `<tr${nivel() >= 4 ? ` data-p="${i}" class="clicavel"` : ''}><td>${esc(p.Codigo)}</td><td>${esc(p.Nome)}</td><td>${esc(p.Barras)}</td><td>${esc(p.Grupo)}</td><td class="r num">${esc(brl(p.Preco))}</td><td class="peq ${precoValido(p) ? '' : 'suave'}">${p.PrecoEm ? dataBR(p.PrecoEm).slice(0, 5) + ' ' + hora(p.PrecoEm) : ''}${p.Preco && !precoValido(p) ? ' (vencido)' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+    <div class="rolar"><table class="tab"><thead><tr><th>Código</th><th>Nome</th><th>Código de barras</th><th>Grupo</th><th class="r">Preço</th><th>Atualizado</th></tr></thead><tbody>${j.lista.map((p, i) => `<tr${nivel() >= 3 ? ` data-p="${i}" class="clicavel"` : ''}><td>${esc(p.Codigo)}</td><td>${esc(p.Nome)}</td><td>${esc(p.Barras)}</td><td>${esc(p.Grupo)}</td><td class="r num">${esc(brl(p.Preco))}</td><td class="peq ${precoValido(p) ? '' : 'suave'}">${p.PrecoEm ? dataBR(p.PrecoEm).slice(0, 5) + ' ' + hora(p.PrecoEm) : ''}${p.Preco && !precoValido(p) ? ' (vencido)' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   let tm; $('#prQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => ajProdutos(e.target.value).then(() => { const x = $('#prQ'); x.focus(); x.setSelectionRange(x.value.length, x.value.length); }), 500); };
   const form = p => {
     const novo = !p; p = p || {};
@@ -910,6 +916,52 @@ async function importarArquivoProdutos() {
     } catch (e) { toast(e.message, 'erro'); }
   };
   inp.click();
+}
+
+/* ============ PREÇOS (líder / gerente) ============ */
+const precoDe = prod => ((S.posto && S.posto.Precos) || []).find(x => norm(x.produto) === norm(prod));
+function precoLinha(prod) { const x = precoDe(prod); if (!x) return ''; return `<p class="peq precos-l">💲 à vista <b>${esc(brl(x.vista))}</b>${x.prazo ? ` · a prazo <b>${esc(brl(x.prazo))}</b>` : ''}${x.pix ? ` · PIX QR <b class="pix">${esc(brl(x.pix))}</b>` : ''}</p>`; }
+function precosHtml(prods) { const u = prods.filter((p, i, l) => p && l.indexOf(p) === i && precoDe(p)); return u.length ? `<div class="precos-box">${u.map(p => `<div><b>${esc(p)}</b> ${precoLinha(p)}</div>`).join('')}</div>` : ''; }
+function avisoPix() { const p = S.posto || {}; return p.PixMensagem ? `<div class="aviso-pix">⚡ ${esc(p.PixMensagem)}${p.PixFormas ? `<br><span class="peq">Formas com desconto: ${esc(p.PixFormas)}</span>` : ''}</div>` : ''; }
+async function telaPrecos() {
+  ls('cmd_tela_' + S.user.Login, 'precos');
+  await carregarInicio();
+  const p = S.posto, prods = [];
+  (p.Bicos || []).concat(p.BicosArla || []).forEach(b => { if (b.produto && !prods.some(x => norm(x) === norm(b.produto))) prods.push(b.produto); });
+  (p.Precos || []).forEach(x => { if (!prods.some(y => norm(y) === norm(x.produto))) prods.push(x.produto); });
+  if (!prods.some(x => /ARLA/i.test(x))) prods.push('ARLA 32');
+  const lin = prod => { const x = precoDe(prod) || {}; return `<tr><td><input data-pp value="${esc(prod)}"></td><td><input data-pv inputmode="decimal" value="${esc(qtd(x.vista || ''))}"></td><td><input data-pz inputmode="decimal" value="${esc(qtd(x.prazo || ''))}"></td><td><input data-px inputmode="decimal" value="${esc(qtd(x.pix || ''))}"></td></tr>`; };
+  V(`<div class="cab"><h1>Preços</h1></div>
+    <div class="bloco"><p class="suave peq">${p.PrecosEm ? `Atualizado por ${esc(p.PrecosPor)} em ${dataBR(p.PrecosEm)} ${hora(p.PrecosEm)}.` : 'Ainda sem preços.'} Frentistas e caixas veem estes preços na comanda.</p>
+    <div class="rolar"><table class="tab precos-tab"><thead><tr><th>Produto</th><th>À vista</th><th>A prazo</th><th>PIX QR (desconto)</th></tr></thead><tbody id="ptb">${prods.map(lin).join('')}</tbody></table></div>
+    <button class="btn btn-peq" id="pMais">+ produto</button></div>
+    <div class="bloco"><h2>Desconto (PIX QR Code)</h2><div class="campos">
+      <div class="campo largo"><label for="pF">Formas de pagamento com desconto</label><input id="pF" value="${esc(p.PixFormas)}" placeholder="Ex.: PIX QR Code no caixa"></div>
+      <div class="campo largo"><label for="pM">Mensagem para frentista e caixa</label><textarea id="pM" rows="2" placeholder="Ex.: Ofereça o PIX QR: diesel sai R$ 0,10 mais barato">${esc(p.PixMensagem)}</textarea></div></div></div>
+    <button class="btn btn-oleo largo grande" id="pSalvar">Salvar preços</button>`);
+  $('#pMais').onclick = () => $('#ptb').insertAdjacentHTML('beforeend', lin(''));
+  $('#pSalvar').onclick = e => ocupado(e.currentTarget, async () => {
+    const precos = $$('#ptb tr').map(tr => ({ produto: $('[data-pp]', tr).value.trim(), vista: $('[data-pv]', tr).value.trim(), prazo: $('[data-pz]', tr).value.trim(), pix: $('[data-px]', tr).value.trim() })).filter(x => x.produto && (x.vista || x.prazo || x.pix));
+    const j = await api('salvarPrecos', { precos, pixFormas: $('#pF').value.trim(), pixMensagem: $('#pM').value.trim() });
+    S.posto = j.posto; salvarSessao(); toast('Preços salvos.'); telaPrecos();
+  });
+}
+
+/* ============ CLIENTES DA CASA ============ */
+function formDaCasa(d) {
+  const m = abrirModal('⭐ Cliente da casa', `<p class="suave peq">Você recebe um aviso no chat (com bipe) sempre que este cliente abastecer.</p><div class="campos">
+    <div class="campo"><label for="dcC">Código do cliente (B2Click)</label><input id="dcC" inputmode="numeric" value="${esc(d.ClienteCodigo || '')}"></div>
+    <div class="campo"><label for="dcP">Placas (vírgula)</label><input id="dcP" value="${esc(d.Placas || '')}" autocapitalize="characters"></div>
+    <div class="campo largo"><label for="dcL">Lembrete (o que te avisar)</label><input id="dcL" value="${esc(d.Lembrete || '')}" placeholder="Ex.: me chame, quero falar com ele"></div></div>
+    <div class="botoes fim">${d.Id ? '<button class="btn" id="dcR">Remover</button>' : ''}<button class="btn btn-oleo" id="dcOk">Salvar</button></div>`);
+  $('#dcOk', m.el).onclick = e => ocupado(e.currentTarget, async () => { await api('salvarAcompanhar', { dados: { Id: d.Id, ClienteCodigo: $('#dcC', m.el).value.trim(), ClienteNome: d.ClienteNome || '', Placas: $('#dcP', m.el).value, Lembrete: $('#dcL', m.el).value.trim() } }); m.fechar(); toast('Pronto: você será avisado.'); });
+  if ($('#dcR', m.el)) $('#dcR', m.el).onclick = e => ocupado(e.currentTarget, async () => { await api('salvarAcompanhar', { dados: { Id: d.Id, remover: true } }); m.fechar(); toast('Removido.'); meusDaCasa(); });
+}
+async function meusDaCasa() {
+  const j = await api('acompanhar');
+  const m = abrirModal('⭐ Meus clientes da casa', `${j.lista.length ? `<ul class="cards">${j.lista.map((a, i) => `<li><button class="card linha" data-dc="${i}"><b>${esc(a.ClienteNome || a.Placas)}</b><span class="peq suave">${a.ClienteCodigo ? 'cód. ' + esc(a.ClienteCodigo) : ''} ${esc(a.Placas)}</span>${a.Lembrete ? `<span class="peq">🔔 ${esc(a.Lembrete)}</span>` : ''}</button></li>`).join('')}</ul>` : '<p class="vazio">Nenhum ainda.</p>'}<div class="botoes fim"><button class="btn btn-oleo" id="dcN">+ Adicionar</button></div>`);
+  $('#dcN', m.el).onclick = () => { m.fechar(); formDaCasa({}); };
+  $$('[data-dc]', m.el).forEach(b => { b.onclick = () => { m.fechar(); formDaCasa(j.lista[+b.dataset.dc]); }; });
 }
 
 /* ============ INÍCIO ============ */

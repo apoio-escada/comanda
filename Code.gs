@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.2.0';
+const VERSAO_SERVIDOR = '1.3.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -12,7 +12,7 @@ const LINHAS_RECENTES = 4000; // comandas/mensagens lidas por clique (as mais no
 const ABAS = {
   Config: ['Chave', 'Valor'],
   Postos: ['Codigo', 'Nome', 'Ativo', 'Bicos', 'BicosArla', 'AlertaAmareloMin', 'AlertaVermelhoMin', 'ImprimirModo', 'ImprimirDestino', 'AgenteNome', 'TrocaPosto',
-    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao'],
+    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem'],
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
   Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario'],
@@ -20,10 +20,11 @@ const ABAS = {
   Clientes: ['Codigo', 'Nome', 'Empresa', 'Placas', 'ObsImprimir', 'ObsInterna', 'Postos', 'AtualizadoEm'],
   Produtos: ['Codigo', 'Nome', 'Barras', 'Grupo', 'Postos', 'Preco', 'PrecoEm'],
   Captacoes: ['Id', 'Posto', 'Data', 'Placa', 'Empresa', 'Motorista', 'ComandaId', 'Respostas', 'Usuario', 'Teams'],
+  Acompanhar: ['Id', 'Posto', 'Login', 'Nome', 'ClienteCodigo', 'ClienteNome', 'Placas', 'Lembrete', 'Ativo', 'CriadoEm'],
   Acessos: ['Id', 'Login', 'Nome', 'Perfil', 'Posto', 'Inicio', 'UltimoSinal', 'Aparelho'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
-const JSON_COLS = ['Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
+const JSON_COLS = ['Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
 const PERFIS = ['FRENTISTA', 'CAIXA', 'LIDER', 'GERENTE', 'ADMIN'];
 const NIVEL = { FRENTISTA: 1, CAIXA: 2, LIDER: 3, GERENTE: 4, ADMIN: 5 };
 const ABERTOS = ['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'];
@@ -67,10 +68,13 @@ function rotear_(req) {
 const ACOES = {
   inicio: [1, inicio_],
   novidades: [1, novidades_],
+  salvarPrecos: [3, salvarPrecos_],
+  acompanhar: [2, acompanhar_],
+  salvarAcompanhar: [2, salvarAcompanhar_],
   captacoes: [3, captacoes_],
   registrarCaptacao: [2, registrarCaptacao_],
-  acessos: [4, acessos_],
-  importarProdutos: [4, importarProdutos_],
+  acessos: [3, acessos_],
+  importarProdutos: [3, importarProdutos_],
   novoPosto: [5, novoPosto_],
   sugerir: [1, sugerir_],
   criarComanda: [1, criarComanda_],
@@ -89,14 +93,14 @@ const ACOES = {
   marcarImpressa: [2, marcarImpressa_],
   cancelar: [3, cancelar_],
   painel: [3, painel_],
-  usuarios: [4, usuarios_],
-  salvarUsuario: [4, salvarUsuario_],
-  salvarPosto: [4, salvarPosto_],
+  usuarios: [3, usuarios_],
+  salvarUsuario: [3, salvarUsuario_],
+  salvarPosto: [3, salvarPosto_],
   clientes: [3, clientes_],
   salvarCliente: [3, salvarCliente_],
   produtos: [3, produtosLista_],
-  salvarProduto: [4, salvarProduto_],
-  importarTroca: [4, importarTroca_]
+  salvarProduto: [3, salvarProduto_],
+  importarTroca: [3, importarTroca_]
 };
 
 /* ================= PLANILHA ================= */
@@ -274,7 +278,9 @@ function pubPosto_(p) {
     ImpressaoFormato: p.ImpressaoFormato || 'RESUMIDA', AtualizarSeg: Math.max(20, +p.AtualizarSeg || 60), PrecoValidadeHoras: +p.PrecoValidadeHoras || 24,
     SomAviso: p.SomAviso || 'AMBOS', ToleranciaEscalaMin: p.ToleranciaEscalaMin === '' || p.ToleranciaEscalaMin === undefined ? 15 : +p.ToleranciaEscalaMin,
     MaxRascunhos: Math.min(4, Math.max(1, +p.MaxRascunhos || 2)), LinkCaptacao: p.LinkCaptacao || '', TemTeamsCaptacao: !!p.TeamsCaptacao,
-    PerguntasCaptacao: String(p.PerguntasCaptacao || PERGUNTAS_PADRAO).split(/\n+/).map(x => x.trim()).filter(Boolean)
+    PerguntasCaptacao: String(p.PerguntasCaptacao || PERGUNTAS_PADRAO).split(/\n+/).map(x => x.trim()).filter(Boolean),
+    CupomObrigatorio: p.CupomObrigatorio === 'SIM', Precos: Array.isArray(p.Precos) ? p.Precos : jp_(p.Precos, []), PrecosEm: p.PrecosEm || '', PrecosPor: p.PrecosPor || '',
+    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || ''
   };
 }
 function doPosto_(lista, cod) { return String(lista || '').trim() === '' || String(lista).split(',').map(s => s.trim()).indexOf(cod) >= 0 || String(lista).trim() === '*'; }
@@ -343,6 +349,7 @@ function criarComanda_(u, posto, req) {
       Historico: [{ h: ag, u: u.Nome, e: 'Enviada' }], Copias: [], Impressa: '', ImpressaEm: '', AtualizadoEm: ag,
       ForaHorario: foraHorario_(u, ag, pubPosto_(posto).ToleranciaEscalaMin)
     };
+    avisarDaCasa_(c, sug.length ? sug[0].Codigo : '', u);
     gravar_('Comandas', c);
     log_(u.Login, 'COMANDA_CRIADA', '#' + numero + ' ' + mascaraPlaca_(placa));
     return { ok: true, comanda: c };
@@ -479,6 +486,7 @@ function confirmarCliente_(u, posto, req) {
         cli = gravar_('Clientes', { Codigo: txt_(req.codigo, 30), Nome: txt_(req.nome, 120), Empresa: c.Empresa || '', Placas: '', ObsImprimir: '', ObsInterna: '', Postos: posto.Codigo, AtualizadoEm: ag });
       }
       c.ClienteCodigo = cli.Codigo; c.ClienteNome = cli.Nome; c.ClienteConfirmado = 'SIM';
+      avisarDaCasa_(c, cli.Codigo, u);
       c.Historico.push({ h: ag, u: u.Nome, e: 'Cliente confirmado: ' + cli.Nome });
       const pl = normPlaca_(c.Placa);
       if (pl && String(cli.Placas).split(/[,;\s]+/).map(normPlaca_).indexOf(pl) < 0) { cli.Placas = [cli.Placas, pl].filter(Boolean).join(', '); cli.AtualizadoEm = ag; gravar_('Clientes', cli); }
@@ -502,7 +510,9 @@ function mudarStatus_(u, posto, id, fn) {
 function concluir_(u, posto, req) {
   return mudarStatus_(u, posto, req.id, (c, ag) => {
     if (c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA') return { erro: 'Esta comanda já está ' + c.Status.toLowerCase() + '.' };
-    c.Status = 'CONCLUIDA'; c.ConcluidaEm = ag; c.Cupom = txt_(req.cupom, 20).replace(/\D/g, '');
+    const cup = txt_(req.cupom, 20).replace(/\D/g, '');
+    if (!cup && pubPosto_(posto).CupomObrigatorio) return { erro: 'Informe o nº do cupom para concluir.' };
+    c.Status = 'CONCLUIDA'; c.ConcluidaEm = ag; c.Cupom = cup;
     if (!c.CaixaLogin) { c.CaixaLogin = u.Login; c.CaixaNome = u.Nome; c.AtendimentoEm = c.AtendimentoEm || ag; }
     c.Historico.push({ h: ag, u: u.Nome, e: 'Concluída' + (c.Cupom ? ' – cupom ' + c.Cupom : '') });
     log_(u.Login, 'CONCLUIDA', '#' + c.Numero);
@@ -587,7 +597,7 @@ function alturaMm_(c) { return 70 + 6 * ((c.Abastecimentos || []).length + (c.Ar
  */
 function visivel_(m, u) {
   if (m.De === u.Login) return true;
-  if (m.Para === 'COMANDA') return String(m.Participantes).split(',').indexOf(u.Login) >= 0 || (u.Perfil === 'LIDER' && u.Funcao !== 'CAIXA') || NIVEL[u.Perfil] >= 4;
+  if (m.Para === 'COMANDA') return String(m.Participantes).split(',').indexOf(u.Login) >= 0 || NIVEL[u.Perfil] >= 3;
   if (m.Para === 'U:' + u.Login || m.Para === 'TODOS') return true;
   if (m.Para === 'CAIXA') return u.Perfil === 'CAIXA';
   if (m.Para === 'LIDER') return u.Perfil === 'LIDER';
@@ -672,7 +682,8 @@ function salvarUsuario_(u, posto, req) {
     const l = ler_('Usuarios');
     let x = l.find(y => String(y.Login).toLowerCase() === login);
     if (x && u.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) < 0) return { erro: 'Este login já existe em outro posto.' };
-    if (x && u.Perfil !== 'ADMIN' && NIVEL[x.Perfil] >= NIVEL.GERENTE && x.Login !== u.Login) return { erro: 'Só o administrador altera este usuário.' };
+    if (x && u.Perfil !== 'ADMIN' && NIVEL[x.Perfil] >= NIVEL.GERENTE && x.Login !== u.Login && u.Perfil !== 'GERENTE') return { erro: 'Só o gerente ou o administrador altera este usuário.' };
+    if (x && u.Perfil === 'LIDER' && NIVEL[x.Perfil] >= NIVEL.GERENTE) return { erro: 'Líder não altera gerente/administrador.' };
     const novo = !x;
     if (novo && !nova) return { erro: d.Perfil === 'FRENTISTA' ? 'Defina o PIN inicial (4 números).' : 'Defina a senha inicial.' };
     if (nova) {
@@ -701,6 +712,7 @@ function salvarPosto_(u, posto, req) {
     if ('MaxRascunhos' in d) p.MaxRascunhos = String(Math.max(1, Math.min(4, parseInt(d.MaxRascunhos, 10) || 2)));
     if (['RESUMIDA', 'COMPLETA'].indexOf(d.ImpressaoFormato) >= 0) p.ImpressaoFormato = d.ImpressaoFormato;
     if (['AMBOS', 'BIPE', 'FALA', 'NAO'].indexOf(d.SomAviso) >= 0) p.SomAviso = d.SomAviso;
+    if ('CupomObrigatorio' in d) p.CupomObrigatorio = d.CupomObrigatorio === 'SIM' ? 'SIM' : 'NAO';
     if (['NAO', 'AO_ENVIAR', 'AO_ABRIR'].indexOf(d.ImprimirModo) >= 0) p.ImprimirModo = d.ImprimirModo;
     if (['CAIXA', 'AGENTE'].indexOf(d.ImprimirDestino) >= 0) p.ImprimirDestino = d.ImprimirDestino;
     if (p.ImprimirModo === 'AO_ENVIAR' && p.ImprimirDestino !== 'AGENTE') return { erro: 'Imprimir ao enviar só funciona com o agente impressor (o PC do caixa não sabe que chegou comanda).' };
@@ -797,6 +809,50 @@ function importarProdutos_(u, posto, req) {
     log_(u.Login, 'IMPORTOU_PRODUTOS', novos + ' novos, ' + alt + ' atualizados, ' + precos + ' preços');
     return { ok: true, msg: novos + ' novos, ' + alt + ' atualizados, ' + precos + ' preços.' };
   });
+}
+/* ===== Preços (líder/gerente) ===== */
+function salvarPrecos_(u, posto, req) {
+  const l = (req.precos || []).slice(0, 30).map(x => ({ produto: txt_(x.produto, 60), vista: numTxt_(x.vista), prazo: numTxt_(x.prazo), pix: numTxt_(x.pix) })).filter(x => x.produto);
+  return comTrava_(() => {
+    const p = ler_('Postos').find(x => x.Codigo === posto.Codigo);
+    p.Precos = l; p.PrecosEm = agora_(); p.PrecosPor = u.Nome;
+    if ('pixFormas' in req) p.PixFormas = txt_(req.pixFormas, 300);
+    if ('pixMensagem' in req) p.PixMensagem = txt_(req.pixMensagem, 400);
+    gravar_('Postos', p);
+    log_(u.Login, 'PRECOS', l.map(x => x.produto + ' ' + x.vista + '/' + x.prazo + '/' + x.pix).join('; '));
+    return { ok: true, posto: pubPosto_(p) };
+  });
+}
+/* ===== Clientes da casa: quem marcou é avisado quando o cliente abastece ===== */
+function acompanhar_(u, posto) {
+  return { ok: true, lista: ler_('Acompanhar').filter(a => a.Posto === posto.Codigo && a.Login === u.Login && a.Ativo !== 'NAO').map(a => ({ Id: a.Id, ClienteCodigo: a.ClienteCodigo, ClienteNome: a.ClienteNome, Placas: a.Placas, Lembrete: a.Lembrete })) };
+}
+function salvarAcompanhar_(u, posto, req) {
+  const d = req.dados || {};
+  return comTrava_(() => {
+    const l = ler_('Acompanhar');
+    let a = d.Id ? l.find(x => x.Id === d.Id && x.Login === u.Login) : null;
+    if (d.remover) { if (a) { a.Ativo = 'NAO'; gravar_('Acompanhar', a); } return acompanhar_(u, posto); }
+    const cod = txt_(d.ClienteCodigo, 30), pl = String(d.Placas || '').split(/[,;\s]+/).map(normPlaca_).filter(Boolean).join(', ');
+    if (!cod && !pl) return { erro: 'Informe o cliente ou a placa.' };
+    const cli = cod ? ler_('Clientes').find(x => x.Codigo === cod) : null;
+    a = a || l.find(x => x.Login === u.Login && x.Posto === posto.Codigo && x.Ativo !== 'NAO' && cod && x.ClienteCodigo === cod) || { Id: uuid_(), Posto: posto.Codigo, Login: u.Login, Nome: u.Nome, CriadoEm: agora_() };
+    a.ClienteCodigo = cod; a.ClienteNome = cli ? cli.Nome : txt_(d.ClienteNome, 120); a.Placas = pl; a.Lembrete = txt_(d.Lembrete, 300); a.Ativo = 'SIM';
+    gravar_('Acompanhar', a);
+    return acompanhar_(u, posto);
+  });
+}
+function avisarDaCasa_(c, codCliente, autor) {
+  try {
+    const pl = normPlaca_(c.Placa);
+    const ja = (c.Historico || []).some(h => h.e === 'Aviso cliente da casa');
+    if (ja) return;
+    const alvos = ler_('Acompanhar').filter(a => a.Posto === c.Posto && a.Ativo !== 'NAO' && ((codCliente && a.ClienteCodigo === codCliente) || (pl && String(a.Placas).split(/[,;\s]+/).map(normPlaca_).indexOf(pl) >= 0)));
+    if (!alvos.length) return;
+    const bicos = (c.Abastecimentos || []).map(a => a.bico).filter((b, i, l) => l.indexOf(b) === i).join(', ');
+    alvos.forEach(a => novaMensagem_(autor, c.Posto, 'U:' + a.Login, '⭐ Cliente da casa ' + (a.ClienteNome || pl) + ' está abastecendo: comanda #' + c.Numero + (pl ? ' · placa ' + pl : '') + (bicos ? ' · bico ' + bicos : '') + ' · frentista ' + c.FrentistaNome + (a.Lembrete ? '. Lembrete: ' + a.Lembrete : ''), null));
+    c.Historico.push({ h: agora_(), u: 'app', e: 'Aviso cliente da casa' });
+  } catch (e) { }
 }
 function clientes_(u, posto, req) {
   const q = norm_(req.q);
