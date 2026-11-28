@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.7.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.8.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -134,7 +134,8 @@ async function api(acao, dados = {}) {
     if (!CFG.SERVIDOR || /COLE/.test(CFG.SERVIDOR)) throw new Error('Servidor não configurado: preencha o config.js.');
     let r;
     try { r = await fetch(CFG.SERVIDOR, { method: 'POST', body: JSON.stringify(corpo) }); }
-    catch (e) { throw new Error('Sem conexão com o servidor. Confira a internet e tente de novo.'); }
+    catch (e) { const er = new Error('Sem conexão com o servidor. Confira a internet e tente de novo.'); er.rede = true; marcarRede(false); throw er; }
+    marcarRede(true);
     try { j = await r.json(); } catch (e) { throw new Error('O servidor respondeu de um jeito inesperado. Tente de novo.'); }
   }
   if (j.erro === 'SESSAO') { sair(true); throw new Error(j.msg || 'Sessão terminou.'); }
@@ -168,13 +169,13 @@ function montarTopo() {
   if (!S.user) { t.innerHTML = '<div class="marca"><span class="logo">🧾</span><span class="txt"><b>Comanda</b><small>Postos Pichilau</small></span></div>'; $('#nav').innerHTML = ''; document.body.classList.remove('com-nav'); return; }
   t.innerHTML = `<div class="marca"><span class="logo">🧾</span><span class="txt"><b>Comanda</b><small>${esc(S.posto ? S.posto.Nome : '')}</small></span></div>
     ${S.postos.length > 1 ? `<select id="tPosto" aria-label="Posto">${S.postos.map(p => `<option value="${esc(p.Codigo)}"${S.posto && p.Codigo === S.posto.Codigo ? ' selected' : ''}>${esc(p.Nome)}</option>`).join('')}</select>` : '<span class="cresce"></span>'}
-    <button class="topo-btn" id="tUser" title="Conta">${esc((S.user.Nome || '').split(' ')[0])} ▾</button>`;
+    <span id="rede" class="rede oculto"></span><button class="topo-btn" id="tUser" title="Conta">${esc((S.user.Nome || '').split(' ')[0])} ▾</button>`;
   if ($('#tPosto')) $('#tPosto').onchange = e => { S.posto = S.postos.find(p => p.Codigo === e.target.value); salvarSessao(); carregarInicio().then(() => ir(abas()[0][0])); };
   $('#tUser').onclick = menuConta;
   $('#nav').innerHTML = abas().map(([k, ic, n]) => `<button data-tela="${k}"><span class="ic">${ic}</span>${esc(n)}${k === 'chat' ? '<span class="badge oculto" id="bChat"></span>' : ''}${/^c\d$/.test(k) ? `<span class="ponto oculto" id="p${k}"></span>` : ''}</button>`).join('');
   $$('#nav button').forEach(b => { b.onclick = () => ir(b.dataset.tela); });
   document.body.classList.add('com-nav');
-  marcarBadge(); marcarRascunhos();
+  marcarBadge(); marcarRascunhos(); marcarSaida(); if (!navigator.onLine) marcarRede(false);
 }
 function marcarBadge() { const b = $('#bChat'); if (!b) return; b.textContent = S.naoLidas > 9 ? '9+' : S.naoLidas; b.classList.toggle('oculto', !S.naoLidas); }
 function marcarRascunhos() { ['c1', 'c2', 'c3', 'c4'].forEach(k => { const p = $('#p' + k); if (p) p.classList.toggle('oculto', !temConteudo(lerRasc(k))); }); }
@@ -419,7 +420,15 @@ function telaComanda(k) {
     if (!r.placa && !r.empresa.trim() && !r.motorista.trim()) throw new Error('Informe a placa (ou motorista/empresa).');
     if (r.placa && !placaValida(r.placa) && !await confirmar(`A placa "${r.placa}" parece incompleta. Enviar assim?`, 'Enviar')) return;
     if (!r.ab.length && !r.ar.length && !r.pr.length) throw new Error('Adicione um bico, ARLA ou produto.');
-    const j = await api('criarComanda', { idLocal: r.idLocal, dados: { placa: r.placa, km: r.km, motorista: r.motorista, empresa: r.empresa, abastecimentos: r.ab, arla: r.ar, produtos: r.pr, obs: r.obs, fotos: (r.fotos || []).map(f => ({ tipo: f.tipo, dados: f.dados })) } });
+    const corpo = { idLocal: r.idLocal, dados: { placa: r.placa, km: r.km, motorista: r.motorista, empresa: r.empresa, abastecimentos: r.ab, arla: r.ar, produtos: r.pr, obs: r.obs, fotos: (r.fotos || []).map(f => ({ tipo: f.tipo, dados: f.dados })) } };
+    let j;
+    try { j = await api('criarComanda', corpo); }
+    catch (e) {
+      if (!e.rede) throw e;
+      porNaSaida(corpo); ls(chaveRasc(k), null); marcarRascunhos();
+      toast('Sem internet: a comanda ficou guardada e sobe sozinha quando a conexão voltar.', 'erro');
+      return ir('status');
+    }
     ls(chaveRasc(k), null); marcarRascunhos();
     toast(`Comanda ${nCmd(j.comanda.Numero)} enviada${j.impressao && j.impressao.ok ? ' e impressa no balcão' : ''}.`);
     if (j.impressao && j.impressao.erro) toast(j.impressao.erro, 'erro');
@@ -432,15 +441,22 @@ function telaComanda(k) {
 async function telaStatus() {
   ls('cmd_tela_' + S.user.Login, 'status');
   V('<p class="vazio">Atualizando…</p>');
-  const j = await api('minhas');
+  let j, semRede = false;
+  try { j = await api('minhas'); ls('cmd_minhas_' + S.user.Login, j.lista); }
+  catch (e) { if (!e.rede) throw e; semRede = true; j = { lista: ls('cmd_minhas_' + S.user.Login) || [] }; }
   if (j.posto) S.posto = j.posto;
   const l = j.lista.sort((a, b) => (ABERTOS.includes(b.Status) - ABERTOS.includes(a.Status)) || (ABERTOS.includes(a.Status) ? a.CriadoEm.localeCompare(b.CriadoEm) : b.CriadoEm.localeCompare(a.CriadoEm)));
   const cont = s => l.filter(c => s.includes(c.Status)).length;
+  const saida = lerSaida();
   V(`<div class="cab"><h1>Minhas comandas</h1><button class="btn btn-peq" id="sAt">↻ Atualizar</button></div>
+    ${saida.length ? `<div class="bloco aguardando"><div class="cab"><h2>📤 Aguardando internet (${saida.length})</h2><button class="btn btn-peq btn-oleo" id="sEnv">Enviar agora</button></div>
+      ${saida.map(x => `<div class="card amarelo"><b>${x.dados.placa ? esc(fmtPlaca(x.dados.placa)) : 'sem placa'}</b> <span class="selo oleo">⏳ não chegou ao caixa</span><br><span class="peq suave">feita ${new Date(x.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · ${x.dados.abastecimentos.length} abast. · ${x.dados.produtos.length} prod. · ${x.tent ? x.tent + ' tentativa(s), última ' + new Date(x.ult).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'aguardando conexão'}</span></div>`).join('')}
+      <p class="peq suave">Sobe sozinha quando a internet voltar (Wi-Fi ou dados). Não feche sem internet por muito tempo.</p></div>` : ''}
     <div class="kpis">${kpi('Aguardando', cont(['ENVIADA']))}${kpi('Em atendimento', cont(['EM_ATENDIMENTO']))}${kpi('Pendentes', cont(['PENDENTE']))}${kpi('Concluídas hoje', cont(['CONCLUIDA']))}</div>
-    <p class="suave peq">Atualizado às ${hora(new Date(agoraMs()).toISOString())}. A lista atualiza quando você toca em Atualizar ou muda de aba.</p>
+    ${semRede ? '<p class="aviso-pend">📵 Sem internet: mostrando a última lista salva.</p>' : ''}<p class="suave peq">Atualizado às ${hora(new Date(agoraMs()).toISOString())}. A lista atualiza quando você toca em Atualizar ou muda de aba.</p>
     ${l.length ? `<ul class="cards">${l.map(cardFrentista).join('')}</ul>` : '<p class="vazio">Nenhuma comanda hoje.</p>'}`);
   $('#sAt').onclick = () => telaStatus();
+  if ($('#sEnv')) $('#sEnv').onclick = e => ocupado(e.currentTarget, async () => { const n = await enviarSaida(); toast(n ? n + ' comanda(s) enviada(s) ao caixa.' : 'Ainda sem conexão.', n ? '' : 'erro'); telaStatus(); });
   $$('[data-obs]').forEach(b => { b.onclick = async () => { const t = await perguntarTexto('Observação extra', 'O que acrescentar? (o que já foi enviado não muda)', { botao: 'Enviar' }); if (!t) return; await ocupado(b, async () => { await api('obsExtra', { id: b.dataset.obs, texto: t }); toast('Observação enviada.'); telaStatus(); }); }; });
   $$('[data-msg]').forEach(b => { b.onclick = () => { S.chatComanda = l.find(c => c.Id === b.dataset.msg); ir('chat'); }; });
   $$('[data-add]').forEach(b => { b.onclick = () => adicionarNaComanda(l.find(c => c.Id === b.dataset.add)); });
@@ -452,7 +468,7 @@ function cardFrentista(c) {
   const pend = c.Status === 'PENDENTE' ? ((c.Historico || []).filter(h => h.e === 'Pendente').pop() || {}).t : '';
   const bc = (c.Abastecimentos || []).map(a => a.bico).concat((c.Arla || []).filter(a => a.tipo === 'BICO').map(a => a.bico)).filter((b, i, l) => b && l.indexOf(b) === i);
   return `<li class="card ${cor}"><div class="card-cab">${bc.map(b => `<span class="bico-num">${esc(b)}</span>`).join('')}<span class="ncmd">${nCmd(c.Numero)}</span>${(c.Donos || []).length > 1 ? '<span class="selo azul">compartilhada</span>' : ''}${c.Placa ? `<span class="placa mini">${esc(fmtPlaca(c.Placa))}</span>` : ''}<span class="cresce suave peq">${esc(c.Empresa || c.Motorista || '')}</span>${selo(c.Status)}</div>
-    <p class="peq">Enviada ${hora(c.CriadoEm)}${c.Data !== new Date(agoraMs()).toISOString().slice(0, 10) ? ' de ' + dataBR(c.Data) : ''}
+    <p class="peq">${c.Status === 'ENVIADA' ? '✅ <b>Chegou ao caixa</b> – aguardando atendimento · ' : ''}Enviada ${hora(c.CriadoEm)}${c.Data !== new Date(agoraMs()).toISOString().slice(0, 10) ? ' de ' + dataBR(c.Data) : ''}
       ${ABERTOS.includes(c.Status) ? ` · <b class="tempo">${m} min</b>` : ''}
       ${c.CaixaNome ? ` · caixa ${esc(c.CaixaNome)}` : ''}
       ${c.ConcluidaEm ? ` · concluída ${hora(c.ConcluidaEm)} (${Math.round((isoMs(c.ConcluidaEm) - isoMs(c.CriadoEm)) / 60000)} min)` : ''}</p>
@@ -886,6 +902,7 @@ function avisar(titulo, texto, fala) {
 }
 async function vigiar(primeira) {
   if (!S.token || !VIG) return;
+  if (lerSaida().length) enviarSaida();
   let j;
   try { j = await api('novidades'); } catch (e) { return; }
   const V0 = VIG; if (!V0) return;
@@ -999,6 +1016,29 @@ async function importarArquivoProdutos() {
   };
   inp.click();
 }
+
+/* ============ FILA DE SAÍDA (sem internet) ============ */
+const chaveSaida = () => `cmd_saida_${S.user.Login}`;
+const lerSaida = () => (S.user && ls(chaveSaida())) || [];
+function porNaSaida(corpo) { const l = lerSaida(); l.push({ ...corpo, ts: Date.now(), tent: 0 }); ls(chaveSaida(), l); marcarSaida(); }
+let ENVIANDO = false;
+async function enviarSaida() {
+  if (ENVIANDO || !S.user) return 0; const l = lerSaida(); if (!l.length) return 0;
+  ENVIANDO = true; let n = 0;
+  try {
+    for (const x of l.slice()) {
+      try { await api('criarComanda', { idLocal: x.idLocal, dados: x.dados }); n++; ls(chaveSaida(), lerSaida().filter(y => y.idLocal !== x.idLocal)); }
+      catch (e) { const l2 = lerSaida(), y = l2.find(z => z.idLocal === x.idLocal); if (y) { y.tent = (y.tent || 0) + 1; y.ult = Date.now(); if (!e.rede) y.erro = e.message; ls(chaveSaida(), l2); } if (e.rede) break; }
+    }
+  } finally { ENVIANDO = false; marcarSaida(); }
+  if (n) { avisar('Comanda enviada', n + ' comanda(s) chegaram ao caixa', 'Comanda enviada'); if (S.tela === 'status') telaStatus().catch(() => {}); }
+  return n;
+}
+function marcarSaida() { const b = $('#nav [data-tela="status"]'); if (!b) return; let x = $('#bSaida'); const n = lerSaida().length; if (!x) { b.insertAdjacentHTML('beforeend', '<span class="badge amarela oculto" id="bSaida"></span>'); x = $('#bSaida'); } x.textContent = n; x.classList.toggle('oculto', !n); }
+function marcarRede(ok) { S.online = ok; const t = $('#rede'); if (t) { t.textContent = ok ? '' : '📵 sem internet'; t.classList.toggle('oculto', ok); } }
+window.addEventListener('online', () => { marcarRede(true); enviarSaida(); });
+window.addEventListener('offline', () => marcarRede(false));
+setInterval(() => { if (lerSaida().length) enviarSaida(); }, 20000);
 
 /* ============ EQUIPE / PLANTÃO ============ */
 function emPlantao(x) {
