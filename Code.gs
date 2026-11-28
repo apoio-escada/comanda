@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.7.0';
+const VERSAO_SERVIDOR = '1.8.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -12,8 +12,8 @@ const LINHAS_RECENTES = 4000; // comandas/mensagens lidas por clique (as mais no
 const ABAS = {
   Config: ['Chave', 'Valor'],
   Postos: ['Codigo', 'Nome', 'Ativo', 'Bicos', 'BicosArla', 'AlertaAmareloMin', 'AlertaVermelhoMin', 'ImprimirModo', 'ImprimirDestino', 'AgenteNome', 'TrocaPosto',
-    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda'],
-  Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas'],
+    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda', 'ParciaisPosto', 'EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente'],
+  Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas', 'Escalas', 'Email', 'Origem'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
   Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario', 'Fotos', 'Donos'],
   Mensagens: ['Id', 'Posto', 'Data', 'De', 'DeNome', 'DePerfil', 'Para', 'ComandaId', 'ComandaNum', 'Texto', 'LidoPor', 'Participantes'],
@@ -27,7 +27,7 @@ const ABAS = {
   Agentes: ['Nome', 'Posto', 'Impressoras', 'Padrao', 'Versao', 'UltimoSinal', 'Computador'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
-const JSON_COLS = ['Donos', 'Fotos', 'BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
+const JSON_COLS = ['Escalas', 'Donos', 'Fotos', 'BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
 const PERFIS = ['FRENTISTA', 'CAIXA', 'LIDER', 'GERENTE', 'ADMIN'];
 const NIVEL = { FRENTISTA: 1, CAIXA: 2, LIDER: 3, GERENTE: 4, ADMIN: 5 };
 const ABERTOS = ['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'];
@@ -50,6 +50,8 @@ function rotear_(req) {
     if (a === 'agenteProximo') return agenteProximo_(req);
     if (a === 'agenteConcluir') return agenteConcluir_(req);
     if (a === 'imprimirExterno') return imprimirExterno_(req);
+    if (a === 'pedirCodigo') return pedirCodigo_(req);
+    if (a === 'redefinirComCodigo') return redefinirComCodigo_(req);
     const u = sessao_(req.token);
     if (!u) return { erro: 'SESSAO', msg: 'Sua sessão terminou. Entre de novo.' };
     if (a === 'sair') { apagarSessao_(req.token); return { ok: true }; }
@@ -105,6 +107,8 @@ const ACOES = {
   painel: [3, painel_],
   usuarios: [3, usuarios_],
   salvarUsuario: [3, salvarUsuario_],
+  salvarCfgUsuarios: [3, salvarCfgUsuarios_],
+  sincronizarParciais: [3, sincronizarParciais_],
   salvarPosto: [3, salvarPosto_],
   clientes: [3, clientes_],
   salvarCliente: [3, salvarCliente_],
@@ -112,6 +116,125 @@ const ACOES = {
   salvarProduto: [3, salvarProduto_],
   importarTroca: [3, importarTroca_]
 };
+
+/* ================= ESQUECI A SENHA / PRIMEIRO ACESSO (código por e-mail) ================= */
+function mascaraEmail_(e) { const [a, b] = String(e).split('@'); return (a || '').slice(0, 2) + '***@' + (b || ''); }
+/** Para onde vai o código: e-mail do perfil no posto (definido pelo gerente); senão o e-mail da pessoa; admin = EMAIL_ADMIN. */
+function emailCodigo_(u) {
+  if (u.Perfil === 'ADMIN') return emailOk_(config_().EMAIL_ADMIN || '') || emailOk_(u.Email || '');
+  const campo = { FRENTISTA: 'EmailCodFrentista', CAIXA: 'EmailCodCaixa', LIDER: 'EmailCodLider', GERENTE: 'EmailCodGerente' }[u.Perfil];
+  const cods = String(u.Posto || '').split(',').map(x => x.trim());
+  const p = ler_('Postos').find(x => cods.indexOf(x.Codigo) >= 0 && x[campo]);
+  return (p && emailOk_(p[campo])) || emailOk_(u.Email || '') || '';
+}
+function pedirCodigo_(req) {
+  const login = txt_(req.login, 40).toLowerCase();
+  if (!login) return { erro: 'Informe o usuário (frentista: a matrícula).' };
+  const cache = CacheService.getScriptCache();
+  if (cache.get('rsw_' + login)) return { erro: 'Já enviei um código há pouco. Espere 1 minuto para pedir outro.' };
+  const u = ler_('Usuarios').find(x => String(x.Login).toLowerCase() === login && x.Ativo !== 'NAO');
+  const generico = { ok: true, msg: 'Se o usuário existir, o código foi enviado ao e-mail cadastrado para o perfil dele. Peça o código ao responsável por esse e-mail.' };
+  cache.put('rsw_' + login, '1', 60);
+  if (!u) { log_(login, 'CODIGO_SENHA', 'usuário inexistente'); return generico; }
+  const para = emailCodigo_(u);
+  if (!para) return { erro: 'Nenhum e-mail definido para receber códigos de ' + (u.Perfil || '').toLowerCase() + '. Peça ao gerente (Ajustes › Usuários › E-mails dos códigos).' };
+  const cod = String(Math.floor(100000 + Math.random() * 900000));
+  cache.put('rs_' + login, JSON.stringify({ h: hash_(login, cod), t: 0 }), 15 * 60);
+  MailApp.sendEmail({ to: para, subject: 'Comanda – código para ' + (u.Nome || u.Login) + ': ' + cod,
+    htmlBody: '<p>Código para criar/trocar ' + (u.Perfil === 'FRENTISTA' ? 'o PIN' : 'a senha') + ' de <b>' + (u.Nome || u.Login) + '</b> (' + u.Login + ', ' + (u.Perfil || '').toLowerCase() + '):</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">' + cod + '</p><p>Vale por 15 minutos. Entregue só para a própria pessoa. Se ninguém pediu, ignore.</p>' });
+  log_(u.Login, 'CODIGO_SENHA', 'enviado para ' + mascaraEmail_(para));
+  return { ok: true, msg: 'Código enviado para ' + mascaraEmail_(para) + '. Vale 15 minutos.', perfil: u.Perfil };
+}
+function redefinirComCodigo_(req) {
+  const login = txt_(req.login, 40).toLowerCase(), cod = String(req.codigo || '').replace(/\D/g, ''), nova = String(req.nova || '');
+  const cache = CacheService.getScriptCache(), k = 'rs_' + login;
+  const r = jp_(cache.get(k), null);
+  if (!r) return { erro: 'Código vencido ou não pedido. Peça outro.' };
+  if (r.h !== hash_(login, cod)) {
+    r.t++; if (r.t >= 5) cache.remove(k); else cache.put(k, JSON.stringify(r), 15 * 60);
+    return { erro: r.t >= 5 ? 'Muitas tentativas. Peça outro código.' : 'Código incorreto.' };
+  }
+  return comTrava_(() => {
+    const x = ler_('Usuarios').find(y => String(y.Login).toLowerCase() === login && y.Ativo !== 'NAO');
+    if (!x) return { erro: 'Usuário não encontrado.' };
+    if (x.Perfil === 'FRENTISTA') { if (!/^\d{4}$/.test(nova)) return { erro: 'O PIN tem 4 números.' }; if (/^(\d)\1{3}$|^1234$|^4321$/.test(nova)) return { erro: 'PIN fácil demais. Escolha outro.' }; }
+    else if (nova.length < 6) return { erro: 'A senha precisa ter pelo menos 6 caracteres.' };
+    x.Sal = uuid_(); x.Hash = hash_(x.Sal, nova); x.TrocarSenha = 'NAO'; x.Erros = '0'; x.BloqueadoAte = '';
+    gravar_('Usuarios', x);
+    cache.remove(k);
+    log_(x.Login, 'SENHA_POR_CODIGO', '');
+    return { ok: true, perfil: x.Perfil };
+  });
+}
+
+/* ================= BASE DE COLABORADORES: app Parciais ================= */
+function perfilDaFuncao_(f) {
+  f = norm_(f);
+  if (/gerente/.test(f)) return 'GERENTE';
+  if (/lider|chefe|supervisor|encarregad/.test(f)) return 'LIDER';
+  if (/caixa|triagem/.test(f)) return 'CAIXA';
+  return 'FRENTISTA';
+}
+/** Lê colaboradores (aba Config → JSON.colaboradores) e usuários (aba Usuarios) do Parciais e atualiza os usuários do posto. */
+function sincronizarParciais_(u, posto, req) {
+  const cfg = config_();
+  if (!cfg.PARCIAIS_PLANILHA_ID) return { erro: 'Ligue a planilha do Parciais primeiro (Ajustes › Usuários › Base de colaboradores).' };
+  let pss; try { pss = SpreadsheetApp.openById(cfg.PARCIAIS_PLANILHA_ID); } catch (e) { return { erro: 'Não consegui abrir a planilha do Parciais: ' + e.message }; }
+  const linhas = nome => { const sh = pss.getSheetByName(nome); if (!sh || sh.getLastRow() < 2) return []; const v = sh.getDataRange().getValues(), cab = v[0].map(c => String(c).trim()); return v.slice(1).map(r => { const o = {}; cab.forEach((c, i) => { o[c] = r[i]; o['_' + norm_(c)] = r[i]; }); return o; }); };
+  const pcod = String((ler_('Postos').find(x => x.Codigo === posto.Codigo) || {}).ParciaisPosto || posto.Codigo).trim();
+  const cfgs = linhas('Config');
+  const row = cfgs.find(r => String(r.Posto).trim().toUpperCase() === pcod.toUpperCase()) || (cfgs.length === 1 ? cfgs[0] : null);
+  if (!row) return { erro: 'Posto "' + pcod + '" não encontrado no Parciais. Postos lá: ' + cfgs.map(r => r.Posto).join(', ') + '. Ajuste o código em Base de colaboradores.' };
+  const pc = jp_(String(row.JSON || ''), {}) || {};
+  const colabs = (pc.colaboradores || []).filter(k => k && k.cod !== undefined && String(k.cod).trim());
+  // usuários do Parciais (líder/gerente/triagem): colunas achadas pelo título
+  const us = linhas('Usuarios').map(r => {
+    const pega = re => { const k = Object.keys(r).find(c => c[0] === '_' && re.test(c.slice(1))); return k ? String(r[k]).trim() : ''; };
+    return { login: pega(/^(login|usuario)$/), nome: pega(/^nome/), papel: pega(/^(papel|perfil|tipo|funcao)$/), posto: pega(/^posto/), ativo: pega(/^ativo/), email: pega(/^e ?mail/) };
+  }).filter(x => x.login && (!x.posto || x.posto.toUpperCase() === pcod.toUpperCase() || x.posto === '*') && /lider|gerente|triagem/.test(norm_(x.papel)));
+  const res = { ok: true, criados: 0, atualizados: 0, desativados: 0, semSenha: 0, posto: pcod, colaboradores: colabs.length, usuariosParciais: us.length };
+  comTrava_(() => {
+    const todos = ler_('Usuarios');
+    const doPosto = x => String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0;
+    const vistos = {};
+    const aplicar = (login, dados, perfilNovo) => {
+      login = String(login).toLowerCase().replace(/[^\w.\-]/g, ''); if (!login || vistos[login]) return; vistos[login] = 1;
+      let x = todos.find(y => String(y.Login).toLowerCase() === login);
+      if (x && x.Perfil === 'ADMIN') return;
+      if (x && !doPosto(x) && x.Posto !== '*') { if (x.Origem !== 'PARCIAIS') return; x.Posto = [x.Posto, posto.Codigo].filter(Boolean).join(','); }
+      const novo = !x;
+      x = x || { Login: login, CriadoEm: agora_(), Erros: '0', Perfil: perfilNovo, Posto: posto.Codigo, Hash: '', Sal: '', TrocarSenha: 'NAO', Origem: 'PARCIAIS' };
+      const antes = JSON.stringify([x.Nome, x.HoraInicio, x.HoraFim, x.Escalas, x.Ativo, x.Funcao]);
+      if (dados.nome) x.Nome = txt_(dados.nome, 80);
+      if ('ini' in dados) { x.HoraInicio = /^\d\d:\d\d$/.test(dados.ini || '') ? dados.ini : ''; x.HoraFim = /^\d\d:\d\d$/.test(dados.fim || '') ? dados.fim : ''; }
+      if (dados.escalas) x.Escalas = limparEscalas_(dados.escalas);
+      if (x.Origem === 'PARCIAIS' || novo) x.Ativo = dados.ativo === false ? 'NAO' : 'SIM';
+      if (dados.funcao !== undefined && x.Perfil === 'LIDER' && !x.Funcao) x.Funcao = /caixa|triagem/.test(norm_(dados.funcao)) ? 'CAIXA' : 'PISTA';
+      if (dados.email && !x.Email) x.Email = emailOk_(dados.email);
+      if (novo) { todos.push(x); res.criados++; gravar_('Usuarios', x); }
+      else if (antes !== JSON.stringify([x.Nome, x.HoraInicio, x.HoraFim, x.Escalas, x.Ativo, x.Funcao])) { res.atualizados++; if (x.Ativo === 'NAO') res.desativados++; gravar_('Usuarios', x); }
+      if (!x.Hash && x.Ativo !== 'NAO') res.semSenha++;
+    };
+    colabs.forEach(k => {
+      const esc = Array.isArray(k.escalas) && k.escalas.length ? k.escalas : [{ desde: '', tipo: k.escala || 'diario', base: '' }];
+      aplicar(String(k.cod).trim(), { nome: k.nome, ini: k.ini || '', fim: k.fim || '', escalas: esc, ativo: k.ativo !== false, funcao: k.funcao || '' }, perfilDaFuncao_(k.funcao));
+    });
+    us.forEach(x => aplicar(x.login, { nome: x.nome, ativo: !/^(nao|não|false|0)$/i.test(x.ativo), funcao: x.papel, email: x.email }, perfilDaFuncao_(x.papel)));
+    setConfig_('PARCIAIS_SINC_' + posto.Codigo, agora_());
+  });
+  log_(u ? u.Login : 'sistema', 'SINC_PARCIAIS', JSON.stringify(res));
+  return res;
+}
+/** Para o acionador diário (opcional): atualiza todos os postos que têm Parciais ligado. */
+function sincronizarParciaisTodos() {
+  ler_('Postos').filter(p => p.Ativo !== 'NAO').forEach(p => { try { Logger.log(p.Codigo + ': ' + JSON.stringify(sincronizarParciais_(null, p, {}))); } catch (e) { Logger.log(p.Codigo + ': ' + e.message); } });
+}
+/** Rode uma vez no editor para atualizar do Parciais todo dia às 5h. */
+function instalarSincronizacaoDiaria() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sincronizarParciaisTodos').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('sincronizarParciaisTodos').timeBased().everyDays(1).atHour(5).create();
+  Logger.log('Sincronização diária com o Parciais instalada (5h).');
+}
 
 /* ================= PLANILHA ================= */
 let SS_ = null;
@@ -207,6 +330,7 @@ function login_(req) {
   return comTrava_(() => {
     const u = ler_('Usuarios').find(x => String(x.Login).toLowerCase() === login);
     if (!u || u.Ativo === 'NAO') { log_(login, 'LOGIN_FALHA', 'usuário inexistente/inativo'); return { erro: 'Usuário ou senha incorretos.' }; }
+    if (!u.Hash) return { erro: 'Primeiro acesso: toque em "Esqueci a senha / primeiro acesso" para receber o código e criar ' + (u.Perfil === 'FRENTISTA' ? 'seu PIN.' : 'sua senha.') };
     const ag = agora_();
     if (u.BloqueadoAte && u.BloqueadoAte > ag) return { erro: 'Muitas tentativas erradas. Tente de novo às ' + u.BloqueadoAte.slice(11, 16) + ' ou peça ao gerente para trocar a senha.' };
     if (hash_(u.Sal, senha) !== u.Hash) {
@@ -304,7 +428,7 @@ function doPosto_(lista, cod) { return String(lista || '').trim() === '' || Stri
 /* ================= FRENTISTA ================= */
 function inicio_(u, posto) {
   const produtos = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo)).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Preco: p.Preco, PrecoEm: p.PrecoEm }));
-  const equipe = ler_('Usuarios').filter(x => x.Ativo !== 'NAO' && x.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0).map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '' }));
+  const equipe = ler_('Usuarios').filter(x => x.Ativo !== 'NAO' && x.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0).map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '', Escalas: escalasDe_(x) }));
   return { ok: true, usuario: pubUsuario_(u), posto: pubPosto_(posto), postos: postosDoUsuario_(u).map(pubPosto_), produtos, equipe, versao: VERSAO_SERVIDOR };
 }
 /** Sugestões de cliente pela placa ou nome/empresa. Frentista recebe só nome/empresa. */
@@ -384,19 +508,52 @@ function criarComanda_(u, posto, req) {
   if (res.ok) res.comanda = pubComanda_(res.comanda, u);
   return res;
 }
-/** Escala do usuário: HoraInicio/HoraFim (HH:MM, pode virar a meia-noite) e Folgas (DOM,SEG,...). Devolve texto do aviso ou ''. */
+/* ================= ESCALAS (mesmas regras do app Parciais) ================= */
+const ESCALAS_ = { diario: 'Todos os dias', par: 'Dias pares', impar: 'Dias ímpares', '12x36': '12x36', '6x1': '6x1', '6x2': '6x2', '5x2': '5x2 (seg a sex)' };
+const CICLO_ = { '12x36': [2, 1], '6x1': [7, 6], '6x2': [8, 6] };
+function escalasDe_(u) { const l = Array.isArray(u.Escalas) ? u.Escalas : jp_(u.Escalas, []); return (l || []).filter(e => e && ESCALAS_[e.tipo]); }
+function escalaNoDia_(u, d) {
+  const l = escalasDe_(u).filter(e => !e.desde || e.desde <= d).sort((a, b) => (a.desde || '') < (b.desde || '') ? -1 : 1);
+  return l[l.length - 1] || null;
+}
+/** true = dia de trabalho pela escala (sem escala cadastrada = true). d = 'aaaa-mm-dd'. */
+function trabalha_(u, d) {
+  const e = escalaNoDia_(u, d); if (!e) return true;
+  const t = e.tipo || 'diario'; if (t === 'diario') return true;
+  const dia = +d.slice(8, 10);
+  if (t === 'par') return dia % 2 === 0;
+  if (t === 'impar') return dia % 2 === 1;
+  const ds = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, dia)).getUTCDay();
+  if (t === '5x2') return ds >= 1 && ds <= 5;
+  const c = CICLO_[t]; if (!c || !/^\d{4}-\d\d-\d\d$/.test(e.base || '')) return true;
+  const n = Math.round((Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, dia) - Date.UTC(+e.base.slice(0, 4), +e.base.slice(5, 7) - 1, +e.base.slice(8, 10))) / 864e5);
+  return ((n % c[0]) + c[0]) % c[0] < c[1];
+}
+function somaDia_(d, n) { const t = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) + n * 864e5); return t.toISOString().slice(0, 10); }
+/** Escala do usuário: tipo (Escalas), HoraInicio/HoraFim (pode virar a meia-noite) e Folgas fixas (DOM,SEG,...). Devolve texto do aviso ou ''. */
 function foraHorario_(u, iso, tol) {
   const hi = String(u.HoraInicio || ''), hf = String(u.HoraFim || '');
   const dias = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'];
-  const d = new Date(isoMs_(iso)), dia = dias[d.getUTCDay()];
-  const folgas = String(u.Folgas || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
-  if (folgas.indexOf(dia) >= 0) return 'Enviada na folga (' + dia + ')';
-  if (!/^\d\d:\d\d$/.test(hi) || !/^\d\d:\d\d$/.test(hf)) return '';
-  const m = d.getUTCHours() * 60 + d.getUTCMinutes(), mi = (+hi.slice(0, 2)) * 60 + (+hi.slice(3)), mf = (+hf.slice(0, 2)) * 60 + (+hf.slice(3));
+  const d = new Date(isoMs_(iso));
+  const m = d.getUTCHours() * 60 + d.getUTCMinutes();
   tol = +tol || 0;
+  let diaTurno = iso.slice(0, 10);
+  const temHora = /^\d\d:\d\d$/.test(hi) && /^\d\d:\d\d$/.test(hf);
+  const mi = temHora ? (+hi.slice(0, 2)) * 60 + (+hi.slice(3)) : 0, mf = temHora ? (+hf.slice(0, 2)) * 60 + (+hf.slice(3)) : 0;
+  if (temHora && mi > mf && m <= mf + tol) diaTurno = somaDia_(diaTurno, -1); // turno da noite que começou ontem
+  const e = escalaNoDia_(u, diaTurno);
+  if (e && e.tipo !== 'diario' && !trabalha_(u, diaTurno)) return 'Enviada na folga (escala ' + ESCALAS_[e.tipo] + ')';
+  const diaS = dias[new Date(Date.UTC(+diaTurno.slice(0, 4), +diaTurno.slice(5, 7) - 1, +diaTurno.slice(8, 10))).getUTCDay()];
+  const folgas = String(u.Folgas || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
+  if (folgas.indexOf(diaS) >= 0) return 'Enviada na folga (' + diaS + ')';
+  if (!temHora) return '';
   const dentro = mi <= mf ? (m >= mi - tol && m <= mf + tol) : (m >= mi - tol || m <= mf + tol);
   return dentro ? '' : 'Enviada às ' + iso.slice(11, 16) + ' – escala ' + hi + '–' + hf;
 }
+function limparEscalas_(l) {
+  return (Array.isArray(l) ? l : []).slice(0, 30).map(e => ({ desde: /^\d{4}-\d\d-\d\d$/.test(e && e.desde || '') ? e.desde : '', tipo: ESCALAS_[e && e.tipo] ? e.tipo : 'diario', base: /^\d{4}-\d\d-\d\d$/.test(e && e.base || '') ? e.base : '' }));
+}
+
 function pubComanda_(c, u) {
   const o = {}; Object.keys(c).forEach(k => { if (k !== '_l' && k !== 'IdLocal') o[k] = c[k]; });
   if (!u || NIVEL[u.Perfil] < 3) delete o.ForaHorario;
@@ -760,7 +917,38 @@ function painel_(u, posto, req) {
 }
 function usuarios_(u, posto) {
   const l = ler_('Usuarios').filter(x => u.Perfil === 'ADMIN' || String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0);
-  return { ok: true, lista: l.map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, Funcao: x.Funcao || '', HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '', Posto: x.Posto, Ativo: x.Ativo || 'SIM', TrocarSenha: x.TrocarSenha, UltimoAcesso: x.UltimoAcesso, Bloqueado: x.BloqueadoAte && x.BloqueadoAte > agora_() ? 'SIM' : '' })) };
+  const p = ler_('Postos').find(x => x.Codigo === posto.Codigo) || {};
+  const cfg = config_();
+  return {
+    ok: true,
+    lista: l.map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, Funcao: x.Funcao || '', HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '', Escalas: escalasDe_(x), EscalaHoje: (escalaNoDia_(x, hoje_()) || {}).tipo || '', TrabalhaHoje: trabalha_(x, hoje_()), Email: x.Email || '', Origem: x.Origem || '', SemSenha: !x.Hash, Posto: x.Posto, Ativo: x.Ativo || 'SIM', TrocarSenha: x.TrocarSenha, UltimoAcesso: x.UltimoAcesso, Bloqueado: x.BloqueadoAte && x.BloqueadoAte > agora_() ? 'SIM' : '' })),
+    cfg: { ParciaisPlanilha: cfg.PARCIAIS_PLANILHA_ID ? 'https://docs.google.com/spreadsheets/d/' + cfg.PARCIAIS_PLANILHA_ID : '', ParciaisPosto: p.ParciaisPosto || '', UltimaSinc: cfg['PARCIAIS_SINC_' + posto.Codigo] || '',
+      EmailCodFrentista: p.EmailCodFrentista || '', EmailCodCaixa: p.EmailCodCaixa || '', EmailCodLider: p.EmailCodLider || '', EmailCodGerente: p.EmailCodGerente || '' }
+  };
+}
+function emailOk_(e) { e = txt_(e, 120).toLowerCase(); return /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e) ? e : ''; }
+function salvarCfgUsuarios_(u, posto, req) {
+  const d = req.dados || {};
+  return comTrava_(() => { try {
+    const p = ler_('Postos').find(x => x.Codigo === posto.Codigo);
+    ['EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente'].forEach(k => {
+      if (!(k in d)) return;
+      const v = String(d[k] || '').trim();
+      if (v && !emailOk_(v)) throw new Error('E-mail inválido: ' + v);
+      if (k === 'EmailCodGerente' && NIVEL[u.Perfil] < NIVEL.GERENTE && v !== (p[k] || '')) throw new Error('Só o gerente muda o e-mail dos códigos de gerente.');
+      p[k] = v ? emailOk_(v) : '';
+    });
+    if ('ParciaisPosto' in d) p.ParciaisPosto = txt_(d.ParciaisPosto, 30);
+    gravar_('Postos', p);
+    if ('ParciaisPlanilha' in d) {
+      const t = String(d.ParciaisPlanilha || '').trim(), m = t.match(/\/d\/([\w-]{20,})/) || t.match(/^([\w-]{20,})$/);
+      if (t && !m) throw new Error('Cole o link da planilha "Parciais de Venda – Controle".');
+      if (NIVEL[u.Perfil] < NIVEL.GERENTE) throw new Error('Só o gerente liga a planilha do Parciais.');
+      setConfig_('PARCIAIS_PLANILHA_ID', m ? m[1] : '');
+    }
+    log_(u.Login, 'CFG_USUARIOS', posto.Codigo);
+    return { ok: true };
+  } catch (e) { return { erro: e.message }; } });
 }
 function salvarUsuario_(u, posto, req) {
   const d = req.usuario || {};
@@ -779,7 +967,6 @@ function salvarUsuario_(u, posto, req) {
     if (x && u.Perfil !== 'ADMIN' && NIVEL[x.Perfil] >= NIVEL.GERENTE && x.Login !== u.Login && u.Perfil !== 'GERENTE') return { erro: 'Só o gerente ou o administrador altera este usuário.' };
     if (x && u.Perfil === 'LIDER' && NIVEL[x.Perfil] >= NIVEL.GERENTE) return { erro: 'Líder não altera gerente/administrador.' };
     const novo = !x;
-    if (novo && !nova) return { erro: d.Perfil === 'FRENTISTA' ? 'Defina o PIN inicial (4 números).' : 'Defina a senha inicial.' };
     if (nova) {
       if (d.Perfil === 'FRENTISTA' && !/^\d{4}$/.test(nova)) return { erro: 'PIN do frentista: 4 números.' };
       if (d.Perfil !== 'FRENTISTA' && nova.length < 6) return { erro: 'Senha com pelo menos 6 caracteres.' };
@@ -789,6 +976,9 @@ function salvarUsuario_(u, posto, req) {
     x.Funcao = ['PISTA', 'CAIXA', ''].indexOf(d.Funcao) >= 0 ? (d.Funcao || '') : '';
     x.HoraInicio = /^\d\d:\d\d$/.test(d.HoraInicio || '') ? d.HoraInicio : ''; x.HoraFim = /^\d\d:\d\d$/.test(d.HoraFim || '') ? d.HoraFim : '';
     x.Folgas = String(d.Folgas || '').toUpperCase().split(/[,;\s]+/).filter(f => ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].indexOf(f) >= 0).join(',');
+    if (Array.isArray(d.Escalas)) x.Escalas = limparEscalas_(d.Escalas);
+    if ('Email' in d) { const em = String(d.Email || '').trim(); if (em && !emailOk_(em)) return { erro: 'E-mail inválido.' }; x.Email = em ? emailOk_(em) : ''; }
+    if (novo) x.Origem = 'MANUAL';
     if (nova) { x.Sal = uuid_(); x.Hash = hash_(x.Sal, nova); x.TrocarSenha = 'SIM'; x.Erros = '0'; x.BloqueadoAte = ''; }
     gravar_('Usuarios', x);
     log_(u.Login, novo ? 'USUARIO_CRIADO' : 'USUARIO_ALTERADO', x.Login + ' ' + x.Perfil + (nova ? ' (senha nova)' : ''));

@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.8.1'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.9.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -19,6 +19,16 @@ const agoraMs = () => Date.now() + S.desloc;
 const minDesde = iso => Math.max(0, Math.floor((agoraMs() - isoMs(iso)) / 60000));
 const NIVEL = { FRENTISTA: 1, CAIXA: 2, LIDER: 3, GERENTE: 4, ADMIN: 5 };
 const nivel = () => NIVEL[(S.user || {}).Perfil] || 0;
+const ESCALAS = [['diario', 'Todos os dias'], ['par', 'Dias pares'], ['impar', 'Dias ímpares'], ['12x36', '12x36 (dia sim, dia não)'], ['6x1', '6x1 (6 dias e 1 folga)'], ['6x2', '6x2 (6 dias e 2 folgas)'], ['5x2', '5x2 (segunda a sexta)']];
+const CICLO = { '12x36': [2, 1], '6x1': [7, 6], '6x2': [8, 6] };
+const nomeEscala = t => ((ESCALAS.find(x => x[0] === (t || 'diario')) || ESCALAS[0])[1]).split(' (')[0];
+function escalaNoDia(x, d) { const l = (x.Escalas || []).filter(e => !e.desde || e.desde <= d).sort((a, b) => (a.desde || '') < (b.desde || '') ? -1 : 1); return l[l.length - 1] || null; }
+function trabalhaNoDia(x, d) {
+  const e = escalaNoDia(x, d); if (!e) return true; const t = e.tipo || 'diario'; if (t === 'diario') return true;
+  const dia = +d.slice(8, 10); if (t === 'par') return dia % 2 === 0; if (t === 'impar') return dia % 2 === 1;
+  const ms = Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, dia); if (t === '5x2') { const ds = new Date(ms).getUTCDay(); return ds >= 1 && ds <= 5; }
+  const c = CICLO[t]; if (!c || !e.base) return true; const n = Math.round((ms - Date.UTC(+e.base.slice(0, 4), +e.base.slice(5, 7) - 1, +e.base.slice(8, 10))) / 864e5); return ((n % c[0]) + c[0]) % c[0] < c[1];
+}
 const NOME_PERFIL = { FRENTISTA: 'Frentista', CAIXA: 'Caixa', LIDER: 'Líder', GERENTE: 'Gerente', ADMIN: 'Administrador' };
 const STATUS = { ENVIADA: ['Enviada', 'azul'], EM_ATENDIMENTO: ['Em atendimento', 'oleo'], PENDENTE: ['Pendente', 'alerta'], CONCLUIDA: ['Concluída', 'ok'], CANCELADA: ['Cancelada', ''] };
 const ABERTOS = ['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'];
@@ -209,7 +219,9 @@ function telaLogin() {
          <div class="campo${(ls('cmd_logins') || []).length ? ' oculto' : ''}" id="lUc"><label for="lU">Usuário</label><input id="lU" autocomplete="username" autocapitalize="off" value="${esc(ls('cmd_ultimo_o') || '')}"></div>
          <div class="campo"><label for="lS">Senha</label><input id="lS" type="password" autocomplete="current-password"></div>`}
       <button class="btn btn-oleo largo" id="lOk">Entrar</button>
-      <p class="suave peq">Esqueceu o ${modo === 'frentista' ? 'PIN' : 'acesso'}? Peça ao gerente para definir outro.</p></div></div>`);
+      <button class="btn-link" id="lEsq">Esqueci ${modo === 'frentista' ? 'o PIN' : 'a senha'} / primeiro acesso</button>
+      <p class="suave peq">O código vai para o e-mail que o gerente definiu para o seu perfil. Peça o código a quem recebe esse e-mail.</p></div></div>`);
+  $('#lEsq').onclick = () => esqueciSenha($('#lU').value.trim(), modo === 'frentista');
   $$('.abas [data-m]').forEach(b => { b.onclick = () => { ls('cmd_modo', b.dataset.m); telaLogin(); }; });
   if ($('#lSel')) { const sel = $('#lSel'), sinc = () => { $('#lUc').classList.toggle('oculto', !!sel.value); $('#lU').value = sel.value; }; sel.onchange = () => { sinc(); (sel.value ? $('#lS') : $('#lU')).focus(); }; sinc(); }
   const entrar = () => ocupado($('#lOk'), async () => {
@@ -229,6 +241,34 @@ function telaLogin() {
   if (modo === 'frentista') $('#lS').oninput = e => { if (e.target.value.length === 4 && $('#lU').value.trim()) entrar(); };
   setTimeout(() => ($('#lU').value ? $('#lS') : $('#lU')).focus(), 50);
   pararVigia();
+}
+function esqueciSenha(login0, frent) {
+  const m = abrirModal('Esqueci / primeiro acesso', `<div id="esq1"><div class="campo"><label for="eL">${frent ? 'Matrícula' : 'Usuário'}</label><input id="eL" ${frent ? 'inputmode="numeric"' : 'autocapitalize="off"'} value="${esc(login0 || '')}"></div>
+    <div class="botoes fim"><button class="btn btn-oleo" id="ePed">Enviar código</button></div></div>
+    <div id="esq2" class="oculto"><p id="eMsg" class="peq"></p>
+    <div class="campo"><label for="eC">Código (6 números)</label><input id="eC" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
+    <div class="campo"><label for="eN" id="eNl">Novo PIN (4 números) ou senha (mín. 6)</label><input id="eN" type="password" autocomplete="new-password"></div>
+    <div class="campo"><label for="eN2">Repita</label><input id="eN2" type="password" autocomplete="new-password"></div>
+    <div class="botoes fim"><button class="btn" id="eDeNovo">Pedir outro</button><button class="btn btn-oleo" id="eOk">Salvar</button></div></div>`);
+  const pedir = e => ocupado(e.currentTarget, async () => {
+    const login = $('#eL', m.el).value.trim(); if (!login) throw new Error('Informe ' + (frent ? 'a matrícula.' : 'o usuário.'));
+    const j = await api('pedirCodigo', { login });
+    $('#eMsg', m.el).textContent = j.msg; $('#esq1', m.el).classList.add('oculto'); $('#esq2', m.el).classList.remove('oculto');
+    const f = j.perfil ? j.perfil === 'FRENTISTA' : frent;
+    $('#eNl', m.el).textContent = f ? 'Novo PIN (4 números)' : 'Nova senha (mín. 6 caracteres)';
+    ['#eN', '#eN2'].forEach(id => { const x = $(id, m.el); if (f) { x.setAttribute('inputmode', 'numeric'); x.maxLength = 4; } });
+    $('#eC', m.el).focus();
+  });
+  $('#ePed', m.el).onclick = pedir;
+  $('#eDeNovo', m.el).onclick = () => { $('#esq2', m.el).classList.add('oculto'); $('#esq1', m.el).classList.remove('oculto'); };
+  $('#eOk', m.el).onclick = e => ocupado(e.currentTarget, async () => {
+    const a = $('#eN', m.el).value, b = $('#eN2', m.el).value;
+    if (a !== b) throw new Error('Os dois campos não são iguais.');
+    await api('redefinirComCodigo', { login: $('#eL', m.el).value.trim(), codigo: $('#eC', m.el).value.trim(), nova: a });
+    m.fechar(); toast('Pronto! Agora entre com ' + (a.length === 4 && /^\d+$/.test(a) ? 'o PIN novo.' : 'a senha nova.'));
+    if ($('#lU')) { $('#lU').value = $('#eL', m.el).value.trim(); $('#lS').value = ''; $('#lS').focus(); }
+  });
+  setTimeout(() => $('#eL', m.el).focus(), 50);
 }
 function telaTrocarSenha(obrig) {
   const f = S.user.Perfil === 'FRENTISTA';
@@ -813,31 +853,79 @@ async function ajAgente() {
   if ($('#agCpK')) $('#agCpK').onclick = () => copiarTexto(k.appChave);
   if ($('#agNova')) $('#agNova').onclick = async () => { if (!await confirmar('Os agentes já instalados param até serem reinstalados com o instalador novo. Gerar chave nova?', 'Gerar')) return; await api('chaveAgente', { nova: true }); toast('Chave nova gerada. Baixe e rode o instalador de novo em cada computador.'); ajAgente(); };
 }
-async function ajUsuarios() {
-  const j = await api('usuarios');
+async function ajUsuarios(jaSinc) {
+  let j = await api('usuarios');
+  const hojeD = new Date(agoraMs()).toISOString().slice(0, 10);
+  // atualiza sozinho do Parciais se a última vez foi há mais de 6 h
+  if (!jaSinc && j.cfg.ParciaisPlanilha && (!j.cfg.UltimaSinc || Date.now() - isoMs(j.cfg.UltimaSinc) > 6 * 3600e3 + (S.desloc || 0))) {
+    try { await api('sincronizarParciais'); return ajUsuarios(true); } catch (e) { toast('Parciais: ' + e.message, 'erro'); }
+  }
   const ord = { ADMIN: 0, GERENTE: 1, LIDER: 2, CAIXA: 3, FRENTISTA: 4 };
   const l = j.lista.sort((a, b) => ord[a.Perfil] - ord[b.Perfil] || a.Nome.localeCompare(b.Nome));
-  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Usuários</h2><button class="btn btn-oleo btn-peq" id="uNovo">+ Novo</button></div><div class="rolar"><table class="tab"><thead><tr><th>Login</th><th>Nome</th><th>Perfil</th><th>Escala</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
-    ${l.map((u, i) => `<tr><td>${esc(u.Login)}</td><td>${esc(u.Nome)}</td><td>${esc(NOME_PERFIL[u.Perfil])}${u.Funcao ? ' ' + esc(u.Funcao.toLowerCase()) : ''}</td><td class="peq">${u.HoraInicio ? esc(u.HoraInicio + '–' + u.HoraFim) : ''}${u.Folgas ? '<br>folga ' + esc(u.Folgas) : ''}</td><td>${u.Ativo === 'NAO' ? '<span class="selo">inativo</span>' : u.Bloqueado ? '<span class="selo alerta">bloqueado</span>' : u.TrocarSenha === 'SIM' ? '<span class="selo oleo">1º acesso</span>' : '<span class="selo ok">ativo</span>'}</td><td class="peq">${u.UltimoAcesso ? dataBR(u.UltimoAcesso) + ' ' + hora(u.UltimoAcesso) : ''}</td><td><button class="btn btn-peq" data-u="${i}">Editar</button></td></tr>`).join('')}</tbody></table></div>
-    <p class="suave peq">Frentista entra com a matrícula e PIN de 4 números. Ao definir senha ou PIN novo, a pessoa troca no próximo acesso.</p></div>`;
+  const c = j.cfg, ger = nivel() >= 4;
+  const escTxt = u => { const e = escalaNoDia(u, hojeD); return (e && e.tipo !== 'diario' ? esc(nomeEscala(e.tipo)) + ' · ' : '') + (u.HoraInicio ? esc(u.HoraInicio + '–' + u.HoraFim) : '') + (u.Folgas ? '<br>folga ' + esc(u.Folgas) : '') + (u.Ativo !== 'NAO' && !u.TrabalhaHoje ? ' <span class="selo">folga hoje</span>' : ''); };
+  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Usuários</h2><span>${c.ParciaisPlanilha ? '<button class="btn btn-peq" id="uSinc">⟳ Atualizar do Parciais</button> ' : ''}<button class="btn btn-oleo btn-peq" id="uNovo">+ Novo</button></span></div>
+    ${c.ParciaisPlanilha ? `<p class="suave peq">Base de colaboradores: app Parciais (posto ${esc(c.ParciaisPosto || S.posto.Codigo)}) · última atualização ${c.UltimaSinc ? dataBR(c.UltimaSinc) + ' ' + hora(c.UltimaSinc) : 'nunca'}. Nome, horário e escala de quem veio do Parciais são atualizados de lá.</p>` : '<p class="suave peq">Ligue a planilha do Parciais abaixo para trazer colaboradores, horários e escalas de lá.</p>'}
+    <div class="rolar"><table class="tab"><thead><tr><th>Login</th><th>Nome</th><th>Perfil</th><th>Escala</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
+    ${l.map((u, i) => `<tr><td>${esc(u.Login)}</td><td>${esc(u.Nome)}${u.Origem === 'PARCIAIS' ? ' <span class="selo peq" title="Vem do app Parciais">Parciais</span>' : ''}</td><td>${esc(NOME_PERFIL[u.Perfil])}${u.Funcao ? ' ' + esc(u.Funcao.toLowerCase()) : ''}</td><td class="peq">${escTxt(u)}</td><td>${u.Ativo === 'NAO' ? '<span class="selo">inativo</span>' : u.Bloqueado ? '<span class="selo alerta">bloqueado</span>' : u.SemSenha ? '<span class="selo oleo" title="Cria a senha pelo código no e-mail">sem senha</span>' : u.TrocarSenha === 'SIM' ? '<span class="selo oleo">1º acesso</span>' : '<span class="selo ok">ativo</span>'}</td><td class="peq">${u.UltimoAcesso ? dataBR(u.UltimoAcesso) + ' ' + hora(u.UltimoAcesso) : ''}</td><td><button class="btn btn-peq" data-u="${i}">Editar</button></td></tr>`).join('')}</tbody></table></div>
+    <p class="suave peq">Frentista entra com a matrícula e PIN de 4 números. Quem está "sem senha" cria a sua em <b>Esqueci a senha / primeiro acesso</b> (código no e-mail abaixo). O gerente também pode definir uma senha no Editar.</p></div>
+  <div class="bloco"><h2>Base de colaboradores e códigos de senha</h2><div class="campos">
+    <div class="campo largo"><label for="cPl">Link da planilha "Parciais de Venda – Controle"${ger ? '' : ' (só o gerente muda)'}</label><input id="cPl" value="${esc(c.ParciaisPlanilha)}" placeholder="https://docs.google.com/spreadsheets/d/…" ${ger ? '' : 'disabled'}></div>
+    <div class="campo"><label for="cPp">Código do posto no Parciais</label><input id="cPp" value="${esc(c.ParciaisPosto)}" placeholder="${esc(S.posto.Codigo)}"></div>
+    <div class="campo"><label for="cEf">Códigos de frentista vão para</label><input id="cEf" type="email" value="${esc(c.EmailCodFrentista)}"></div>
+    <div class="campo"><label for="cEc">Códigos de caixa vão para</label><input id="cEc" type="email" value="${esc(c.EmailCodCaixa)}"></div>
+    <div class="campo"><label for="cEl">Códigos de líder vão para</label><input id="cEl" type="email" value="${esc(c.EmailCodLider)}"></div>
+    <div class="campo"><label for="cEg">Códigos de gerente vão para${ger ? '' : ' (só o gerente)'}</label><input id="cEg" type="email" value="${esc(c.EmailCodGerente)}" ${ger ? '' : 'disabled'}></div>
+  </div><p class="suave peq">Sem e-mail do perfil, o código vai para o e-mail da própria pessoa (se tiver no cadastro). O código vale 15 minutos e só serve uma vez.</p>
+  <div class="botoes fim"><button class="btn btn-oleo" id="cSal">Salvar</button></div></div>`;
+  $('#cSal').onclick = e => ocupado(e.currentTarget, async () => {
+    const dados = { ParciaisPosto: $('#cPp').value.trim(), EmailCodFrentista: $('#cEf').value.trim(), EmailCodCaixa: $('#cEc').value.trim(), EmailCodLider: $('#cEl').value.trim() };
+    if (ger) { dados.ParciaisPlanilha = $('#cPl').value.trim(); dados.EmailCodGerente = $('#cEg').value.trim(); }
+    await api('salvarCfgUsuarios', { dados }); toast('Salvo.');
+    if (dados.ParciaisPlanilha && dados.ParciaisPlanilha !== c.ParciaisPlanilha) { const r = await api('sincronizarParciais'); toast(`Parciais: ${r.criados} novo(s), ${r.atualizados} atualizado(s).`); }
+    ajUsuarios(true);
+  });
+  if ($('#uSinc')) $('#uSinc').onclick = e => ocupado(e.currentTarget, async () => {
+    const r = await api('sincronizarParciais');
+    toast(`Parciais (${r.posto}): ${r.colaboradores} colaborador(es) · ${r.criados} novo(s) · ${r.atualizados} atualizado(s)${r.desativados ? ' · ' + r.desativados + ' inativado(s)' : ''}${r.semSenha ? ' · ' + r.semSenha + ' sem senha' : ''}.`);
+    ajUsuarios(true);
+  });
   const form = u => {
-    const novo = !u; u = u || { Perfil: 'FRENTISTA', Ativo: 'SIM' };
+    const novo = !u; u = u || { Perfil: 'FRENTISTA', Ativo: 'SIM', Escalas: [] };
     const perfis = ['FRENTISTA', 'CAIXA', 'LIDER'].concat(S.user.Perfil === 'ADMIN' ? ['GERENTE', 'ADMIN'] : []);
+    const eAtual = escalaNoDia(u, hojeD) || { tipo: 'diario', base: '' };
+    const doP = u.Origem === 'PARCIAIS';
     const m = abrirModal(novo ? 'Novo usuário' : 'Editar usuário', `<div class="campos">
+      ${doP ? '<p class="aviso largo peq">Este colaborador vem do app <b>Parciais</b>: nome, horário e escala são atualizados de lá (mude no Parciais). Aqui você muda perfil, e-mail e senha.</p>' : ''}
       <div class="campo"><label for="uP">Perfil</label><select id="uP">${perfis.map(p => `<option value="${p}"${p === u.Perfil ? ' selected' : ''}>${NOME_PERFIL[p]}</option>`).join('')}</select></div>
       <div class="campo"><label for="uL">Login (matrícula do frentista)</label><input id="uL" value="${esc(u.Login || '')}" ${novo ? '' : 'disabled'} autocapitalize="off"></div>
       <div class="campo largo"><label for="uN">Nome</label><input id="uN" value="${esc(u.Nome || '')}"></div>
       ${S.user.Perfil === 'ADMIN' ? `<div class="campo"><label for="uPo">Posto(s) (código, vírgula ou *)</label><input id="uPo" value="${esc(u.Posto || S.posto.Codigo)}"></div>` : ''}
       <div class="campo"><label for="uF">Função (líder)</label><select id="uF"><option value="">—</option><option value="PISTA"${u.Funcao === 'PISTA' ? ' selected' : ''}>Pista</option><option value="CAIXA"${u.Funcao === 'CAIXA' ? ' selected' : ''}>Caixa</option></select></div>
-      <div class="campo"><label for="uHi">Escala: entra</label><input id="uHi" type="time" value="${esc(u.HoraInicio || '')}"></div>
-      <div class="campo"><label for="uHf">Escala: sai</label><input id="uHf" type="time" value="${esc(u.HoraFim || '')}"></div>
-      <div class="campo largo"><span class="rot">Folgas fixas</span><div class="chips">${['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map(d => `<label class="check"><input type="checkbox" data-fol="${d}" ${String(u.Folgas || '').includes(d) ? 'checked' : ''}> ${d}</label>`).join('')}</div><span class="suave peq">Comanda enviada fora da escala ganha aviso ⏰ visível só para líder e gerente. (Depois a escala virá do app Parciais.)</span></div>
+      <div class="campo"><label for="uEm">E-mail da pessoa (opcional)</label><input id="uEm" type="email" value="${esc(u.Email || '')}"></div>
+      <div class="campo"><label for="uEt">Escala</label><select id="uEt">${ESCALAS.map(([k, n]) => `<option value="${k}"${k === (eAtual.tipo || 'diario') ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      <div class="campo" id="uEbC"><label for="uEb">1º dia de trabalho do ciclo</label><input id="uEb" type="date" value="${esc(eAtual.base || '')}"></div>
+      <div class="campo"><label for="uEd">Vale a partir de</label><input id="uEd" type="date" value="${esc(hojeD)}"></div>
+      <div class="campo"><label for="uHi">Horário: entra</label><input id="uHi" type="time" value="${esc(u.HoraInicio || '')}"></div>
+      <div class="campo"><label for="uHf">Horário: sai</label><input id="uHf" type="time" value="${esc(u.HoraFim || '')}"></div>
+      <div class="campo largo"><span class="rot">Folgas fixas na semana (além da escala)</span><div class="chips">${['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map(d => `<label class="check"><input type="checkbox" data-fol="${d}" ${String(u.Folgas || '').includes(d) ? 'checked' : ''}> ${d}</label>`).join('')}</div><span class="suave peq">Comanda enviada na folga ou fora do horário ganha aviso ⏰ visível só para líder e gerente.</span></div>
+      ${(u.Escalas || []).length > 1 ? `<div class="campo largo peq suave">Histórico: ${(u.Escalas || []).map(e => (e.desde ? dataBR(e.desde) : 'início') + ' ' + esc(nomeEscala(e.tipo))).join(' → ')}</div>` : ''}
       <div class="campo"><label for="uA">Situação</label><select id="uA"><option value="SIM">Ativo</option><option value="NAO"${u.Ativo === 'NAO' ? ' selected' : ''}>Inativo</option></select></div>
-      <div class="campo largo"><label for="uS">${novo ? 'Senha ou PIN inicial' : 'Nova senha ou PIN (deixe vazio para manter)'}</label><input id="uS" type="text" autocomplete="off"><span class="suave peq">Frentista: 4 números. Demais: mínimo 6 caracteres.</span></div></div>
+      <div class="campo largo"><label for="uS">${novo ? 'Senha ou PIN inicial (opcional)' : 'Nova senha ou PIN (deixe vazio para manter)'}</label><input id="uS" type="text" autocomplete="off"><span class="suave peq">Frentista: 4 números. Demais: mínimo 6. Vazio no novo: a pessoa cria pelo código no e-mail.</span></div></div>
       <div class="botoes fim"><button class="btn btn-oleo" id="uOk">Salvar</button></div>`);
+    const verBase = () => $('#uEbC', m.el).classList.toggle('oculto', !CICLO[$('#uEt', m.el).value]);
+    $('#uEt', m.el).onchange = verBase; verBase();
+    if (doP) ['#uN', '#uEt', '#uEb', '#uEd', '#uHi', '#uHf'].forEach(id => { $(id, m.el).disabled = true; });
     $('#uOk', m.el).onclick = e => ocupado(e.currentTarget, async () => {
-      await api('salvarUsuario', { usuario: { Login: $('#uL', m.el).value.trim(), Nome: $('#uN', m.el).value.trim(), Perfil: $('#uP', m.el).value, Ativo: $('#uA', m.el).value, Posto: $('#uPo', m.el) ? $('#uPo', m.el).value.trim() : '', Funcao: $('#uF', m.el).value, HoraInicio: $('#uHi', m.el).value, HoraFim: $('#uHf', m.el).value, Folgas: $$('[data-fol]', m.el).filter(x => x.checked).map(x => x.dataset.fol).join(',') }, senhaNova: $('#uS', m.el).value.trim() });
-      m.fechar(); toast('Usuário salvo.'); ajUsuarios();
+      const t = $('#uEt', m.el).value, base = $('#uEb', m.el).value, desde = $('#uEd', m.el).value;
+      if (CICLO[t] && !base) throw new Error('Informe o 1º dia de trabalho do ciclo da escala ' + nomeEscala(t) + '.');
+      let Escalas = (u.Escalas || []).slice();
+      if (!doP && (t !== (eAtual.tipo || 'diario') || (CICLO[t] && base !== (eAtual.base || '')))) {
+        const d0 = Escalas.length ? desde : '';
+        Escalas = Escalas.filter(x => (x.desde || '') < (d0 || '￿') && (x.desde || '') !== d0).concat([{ desde: d0, tipo: t, base: CICLO[t] ? base : '' }]);
+      }
+      await api('salvarUsuario', { usuario: { Login: $('#uL', m.el).value.trim(), Nome: $('#uN', m.el).value.trim(), Perfil: $('#uP', m.el).value, Ativo: $('#uA', m.el).value, Posto: $('#uPo', m.el) ? $('#uPo', m.el).value.trim() : '', Funcao: $('#uF', m.el).value, HoraInicio: $('#uHi', m.el).value, HoraFim: $('#uHf', m.el).value, Folgas: $$('[data-fol]', m.el).filter(x => x.checked).map(x => x.dataset.fol).join(','), Escalas, Email: $('#uEm', m.el).value.trim() }, senhaNova: $('#uS', m.el).value.trim() });
+      m.fechar(); toast('Usuário salvo.'); ajUsuarios(true);
     });
   };
   $('#uNovo').onclick = () => form(null);
@@ -1048,11 +1136,14 @@ setInterval(() => { if (lerSaida().length) enviarSaida(); }, 20000);
 
 /* ============ EQUIPE / PLANTÃO ============ */
 function emPlantao(x) {
-  const d = new Date(agoraMs()), dia = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'][d.getUTCDay()];
-  if (String(x.Folgas || '').includes(dia)) return false;
+  const d = new Date(agoraMs());
   if (!/^\d\d:\d\d$/.test(x.HoraInicio || '') || !/^\d\d:\d\d$/.test(x.HoraFim || '')) return false;
   const m = d.getUTCHours() * 60 + d.getUTCMinutes(), a = +x.HoraInicio.slice(0, 2) * 60 + +x.HoraInicio.slice(3), b = +x.HoraFim.slice(0, 2) * 60 + +x.HoraFim.slice(3);
-  return a <= b ? m >= a && m <= b : m >= a || m <= b;
+  const dentro = a <= b ? m >= a && m <= b : m >= a || m <= b;
+  if (!dentro) return false;
+  const dt = new Date(d.getTime() - (a > b && m <= b ? 864e5 : 0)), dIso = dt.toISOString().slice(0, 10), dia = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'][dt.getUTCDay()];
+  if (String(x.Folgas || '').includes(dia)) return false;
+  return trabalhaNoDia(x, dIso);
 }
 function opcoesVendedor(sel, incluirEu = true) {
   const outros = S.equipe.filter(x => x.Login !== S.user.Login);
