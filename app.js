@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.8.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.8.1'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -785,7 +785,11 @@ async function ajAgente() {
     <ol class="peq"><li>No computador da impressora, toque em <b>Baixar instalador</b> e dê um nome (ex.: CAIXA1).</li><li>Abra o arquivo <b>INSTALAR-AGENTE.bat</b> (se o Windows avisar, "Mais informações › Executar assim mesmo").</li><li>Pronto: ele inicia sozinho com o Windows. Aparece aqui como 🟢 com as impressoras.</li></ol>
     <div class="botoes"><button class="btn btn-oleo" id="agBaixar">⬇️ Baixar instalador</button>${nivel() >= 4 ? '<button class="btn" id="agNova">Gerar chave nova</button>' : ''}</div></div>
     <div class="bloco"><h2>Agentes deste posto</h2>${a.lista.length ? `<table class="tab"><thead><tr><th>Agente</th><th>Situação</th><th>Impressoras</th><th>Versão</th></tr></thead><tbody>${a.lista.map(x => `<tr><td><b>${esc(x.Nome)}</b></td><td>${x.online ? '<span class="selo ok">ligado</span>' : `<span class="selo">desligado</span><br><span class="peq suave">último sinal ${dataBR(x.UltimoSinal).slice(0, 5)} ${hora(x.UltimoSinal)}</span>`}</td><td class="peq">${x.Impressoras.map(n => esc(n) + (n === x.Padrao ? ' <b>(padrão)</b>' : '')).join('<br>')}</td><td class="peq">${esc(x.Versao)}</td></tr>`).join('')}</tbody></table>` : '<p class="vazio">Nenhum agente instalado ainda.</p>'}
-    <p class="suave peq">Cada computador escolhe agente e impressora em Conta › Impressão neste computador. Outros apps (Troca de Óleo, Banho, Parciais) usam a ação <code>imprimirExterno</code> deste servidor com a chave de app.</p></div>`;
+    <p class="suave peq">Cada computador escolhe agente e impressora em Conta › Impressão neste computador.</p></div>
+    ${nivel() >= 4 ? `<div class="bloco"><h2>Ligar outros apps a este agente</h2><p class="peq">No app que vai imprimir (ex.: <b>Troca de Óleo</b>), abra a planilha dele › aba <b>Config</b> e acrescente 2 linhas (coluna Chave / Valor):</p>
+      <div class="cp"><span class="rot">AGENTE_UNICO_URL</span><span class="val peq">endereço do servidor do Comanda</span><button class="btn btn-peq" id="agCpU">Copiar</button></div>
+      <div class="cp"><span class="rot">AGENTE_UNICO_CHAVE</span><span class="val peq">${esc(String(k.appChave || '').slice(0, 4))}•••••••• (secreta)</span><button class="btn btn-peq" id="agCpK">Copiar</button></div>
+      <p class="suave peq">Opcional: AGENTE_UNICO_POSTO = código do posto aqui (${esc(S.posto.Codigo)}), se no outro app o código for diferente. Sem essas linhas o outro app continua no agente antigo. Não compartilhe a chave.</p></div>` : ''}`;
   $('#agBaixar').onclick = async () => {
     const nome = await perguntarTexto('Nome deste agente', 'Ex.: CAIXA1, BALCAO, TROCA-OLEO', { area: false, botao: 'Baixar', valor: 'CAIXA1' }); if (!nome) return;
     const N = nome.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30) || 'AGENTE';
@@ -805,6 +809,8 @@ async function ajAgente() {
     const u = URL.createObjectURL(b), x = document.createElement('a'); x.href = u; x.download = 'INSTALAR-AGENTE-' + N + '.bat'; document.body.appendChild(x); x.click(); x.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
     toast('Instalador baixado. Abra-o no computador da impressora.');
   };
+  if ($('#agCpU')) $('#agCpU').onclick = () => copiarTexto(CFG.SERVIDOR);
+  if ($('#agCpK')) $('#agCpK').onclick = () => copiarTexto(k.appChave);
   if ($('#agNova')) $('#agNova').onclick = async () => { if (!await confirmar('Os agentes já instalados param até serem reinstalados com o instalador novo. Gerar chave nova?', 'Gerar')) return; await api('chaveAgente', { nova: true }); toast('Chave nova gerada. Baixe e rode o instalador de novo em cada computador.'); ajAgente(); };
 }
 async function ajUsuarios() {
