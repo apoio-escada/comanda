@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.3.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.4.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -269,7 +269,7 @@ const precoValido = p => p && p.Preco !== '' && p.Preco != null && p.PrecoEm && 
 function acharBico(n) {
   const p = S.posto || {}, alvo = String(n).trim().replace(/^0+/, '');
   const eq = b => String(b.bico).replace(/^0+/, '') === alvo;
-  const c = (p.Bicos || []).find(eq); if (c) return { tipo: /ARLA/i.test(c.produto) ? 'ARLA' : 'COMB', bico: c.bico, produto: c.produto };
+  const c = (p.Bicos || []).find(eq); if (c) return { tipo: c.area === 'ARLA' || /ARLA/i.test(c.produto) ? 'ARLA' : 'COMB', bico: c.bico, produto: c.produto, lacrado: c.lacrado, motivo: c.motivo, preco: c.preco, ilha: c.ilha, area: c.area };
   const a = (p.BicosArla || []).find(eq); if (a) return { tipo: 'ARLA', bico: a.bico, produto: a.produto || 'ARLA 32' };
   return null;
 }
@@ -316,7 +316,7 @@ function telaComanda(k) {
     r.ab.forEach((a, i) => { let g = grupos.find(x => x.bico === a.bico); if (!g) grupos.push(g = { bico: a.bico, produto: a.produto, idx: [] }); g.idx.push(i); });
     $('#cAb').innerHTML = grupos.map(g => `<div class="item"><div class="item-cab"><span class="bico-num">${esc(g.bico)}</span><b>${esc(g.produto || 'Bico ' + g.bico)}</b></div>
       ${g.idx.map((i, n) => `<div class="dupla linha-ab"><label>${n ? '+ Litros' : 'Litros'}<input data-abl="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].litros))}"></label><label>Valor R$<span class="com-x"><input data-abv="${i}" inputmode="decimal" value="${esc(qtd(r.ab[i].valor))}"><button class="btn-link rm" data-rmab="${i}" aria-label="Remover">×</button></span></label></div>`).join('')}
-      ${precoLinha(g.produto)}<button class="btn btn-peq" data-mais-ab="${esc(g.bico)}">+ litros neste bico</button></div>`).join('');
+      ${(() => { const bc = acharBico(g.bico) || {}; return (bc.ilha ? `<p class="peq suave">${bc.area === 'DIESEL' ? 'Diesel' : bc.area === 'ARLA' ? 'ARLA' : 'Ciclo Otto'} · ilha ${esc(bc.ilha)}</p>` : '') + precoLinha(g.produto, bc.preco); })()}<button class="btn btn-peq" data-mais-ab="${esc(g.bico)}">+ litros neste bico</button></div>`).join('');
     $$('[data-rmab]').forEach(b => { b.onclick = () => { r.ab.splice(+b.dataset.rmab, 1); guardar(); desenharAb(); }; });
     $$('[data-abl]').forEach(x => { x.oninput = () => { r.ab[+x.dataset.abl].litros = x.value; guardar(); }; });
     $$('[data-abv]').forEach(x => { x.oninput = () => { r.ab[+x.dataset.abv].valor = x.value; guardar(); }; });
@@ -325,7 +325,8 @@ function telaComanda(k) {
   const addBico = () => {
     const v = $('#cBico').value.trim(); if (!v) return toast('Digite o número do bico.', 'erro');
     const b = acharBico(v);
-    if (!b) { toast(`Bico ${v} não cadastrado. Peça ao gerente para cadastrar em Ajustes.`, 'erro'); return; }
+    if (!b) { toast(`Bico ${v} não cadastrado. Peça ao líder para cadastrar em Ajustes.`, 'erro'); return; }
+    if (b.lacrado) { toast(`Bico ${b.bico} está LACRADO${b.motivo ? ': ' + b.motivo : ''}. Use outro bico.`, 'erro'); return; }
     $('#cBico').value = '';
     if (b.tipo === 'ARLA') { r.ar.push({ tipo: 'BICO', bico: b.bico, produto: b.produto, qtd: '', valor: '' }); guardar(); desenharAr(); const el = $(`[data-arq="${r.ar.length - 1}"]`); if (el) el.focus(); return; }
     r.ab.push({ bico: b.bico, produto: b.produto, litros: '', valor: '' }); guardar(); desenharAb(); const el = $(`[data-abl="${r.ab.length - 1}"]`); if (el) el.focus();
@@ -669,9 +670,10 @@ function ajPosto() {
   const sel = (id, ops, v) => `<select id="${id}">${ops.map(([k, n]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
   $('#aj').innerHTML = `<div class="bloco"><h2>${esc(p.Nome)} <span class="suave peq">(${esc(p.Codigo)})</span></h2><div class="campos">
     <div class="campo largo"><label for="aNome">Nome do posto</label><input id="aNome" value="${esc(p.Nome)}"></div>
-    <div class="campo"><label for="aBicos">Bicos (um por linha: nº=produto). ARLA também pode ficar aqui.</label><textarea id="aBicos" rows="8" placeholder="01=DIESEL S10&#10;07=ARLA 32">${esc(txtB(p.Bicos))}</textarea></div>
-    <div class="campo"><label for="aArla">Bicos de ARLA (opcional, nº=produto)</label><textarea id="aArla" rows="8">${esc(txtB(p.BicosArla))}</textarea></div>
   </div></div>
+  <div class="bloco"><div class="cab"><h2>Bicos</h2><button class="btn btn-peq" id="bMais">+ bico</button></div>
+    <p class="suave peq">Bico lacrado não pode ser usado na comanda (o frentista vê o motivo).</p>
+    <div class="rolar"><table class="tab bicos-tab"><thead><tr><th>Nº</th><th>Produto</th><th>Preço</th><th>Área</th><th>Ilha</th><th>Série bomba</th><th>Tanque</th><th>Capac. (L)</th><th>Lacrado</th><th>Motivo</th><th></th></tr></thead><tbody id="bTb"></tbody></table></div></div>
   <div class="bloco"><h2>Tempos e avisos</h2><div class="campos">
     <div class="campo"><label for="aAm">Amarelo depois de (min)</label><input id="aAm" inputmode="numeric" value="${esc(p.AlertaAmareloMin)}"></div>
     <div class="campo"><label for="aVm">Vermelho depois de (min)</label><input id="aVm" inputmode="numeric" value="${esc(p.AlertaVermelhoMin)}"></div>
@@ -695,9 +697,19 @@ function ajPosto() {
     <div class="campo largo"><label for="aPg">Perguntas da ficha de captação (uma por linha)</label><textarea id="aPg" rows="7">${esc((p.PerguntasCaptacao || []).join('\n'))}</textarea></div>
   </div><p class="suave peq">O link do webhook não aparece depois de salvo (segurança).</p></div>
   <div class="botoes fim">${nivel() >= 5 ? '<button class="btn" id="aNovo">+ Novo posto</button>' : ''}<button class="btn btn-oleo" id="aSalvar">Salvar</button></div>`;
+  const linB = (b = {}) => `<tr><td><input data-b="bico" value="${esc(b.bico || '')}" inputmode="numeric" style="width:3.5rem"></td><td><input data-b="produto" value="${esc(b.produto || '')}"></td>
+    <td><select data-b="preco"><option value="VISTA">À vista</option><option value="PRAZO"${b.preco === 'PRAZO' ? ' selected' : ''}>A prazo</option></select></td>
+    <td><select data-b="area"><option value="OTTO">Ciclo Otto</option><option value="DIESEL"${b.area === 'DIESEL' ? ' selected' : ''}>Diesel</option><option value="ARLA"${b.area === 'ARLA' ? ' selected' : ''}>ARLA</option></select></td>
+    <td><input data-b="ilha" value="${esc(b.ilha || '')}" style="width:3.5rem"></td><td><input data-b="serie" value="${esc(b.serie || '')}"></td><td><input data-b="tanque" value="${esc(b.tanque || '')}" placeholder="Tanque 1"></td>
+    <td><input data-b="capacidade" value="${esc(qtd(b.capacidade || ''))}" inputmode="numeric" style="width:6rem"></td><td><input type="checkbox" data-b="lacrado"${b.lacrado ? ' checked' : ''}></td>
+    <td><input data-b="motivo" value="${esc(b.motivo || '')}" placeholder="se lacrado"></td><td><button class="btn-link rm" data-brm aria-label="Remover">×</button></td></tr>`;
+  const ligarB = () => $$('[data-brm]').forEach(x => { x.onclick = () => x.closest('tr').remove(); });
+  $('#bTb').innerHTML = (p.Bicos || []).map(linB).join(''); ligarB();
+  $('#bMais').onclick = () => { $('#bTb').insertAdjacentHTML('beforeend', linB({})); ligarB(); };
   $('#aSalvar').onclick = e => ocupado(e.currentTarget, async () => {
-    const lin = s => s.split('\n').map(x => x.trim()).filter(Boolean).join(';');
-    const dados = { Nome: $('#aNome').value, Bicos: lin($('#aBicos').value), BicosArla: lin($('#aArla').value), AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value,
+    const BicosCad = $$('#bTb tr').map(tr => { const o = {}; $$('[data-b]', tr).forEach(x => { o[x.dataset.b] = x.type === 'checkbox' ? x.checked : x.value.trim(); }); return o; }).filter(b => b.bico);
+    const semMotivo = BicosCad.find(b => b.lacrado && !b.motivo); if (semMotivo) throw new Error('Informe o motivo do bico ' + semMotivo.bico + ' lacrado.');
+    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value,
       ImprimirModo: $('#aModo').value, ImprimirDestino: $('#aDest').value, ImpressaoFormato: $('#aFmt').value, AgenteNome: $('#aAg').value, TrocaPosto: $('#aTr').value, LinkCaptacao: $('#aLk').value.trim(), PerguntasCaptacao: $('#aPg').value };
     if ($('#aTm').value.trim()) dados.TeamsCaptacao = $('#aTm').value.trim();
     const j = await api('salvarPosto', { dados });
@@ -920,7 +932,7 @@ async function importarArquivoProdutos() {
 
 /* ============ PREÇOS (líder / gerente) ============ */
 const precoDe = prod => ((S.posto && S.posto.Precos) || []).find(x => norm(x.produto) === norm(prod));
-function precoLinha(prod) { const x = precoDe(prod); if (!x) return ''; return `<p class="peq precos-l">💲 à vista <b>${esc(brl(x.vista))}</b>${x.prazo ? ` · a prazo <b>${esc(brl(x.prazo))}</b>` : ''}${x.pix ? ` · PIX QR <b class="pix">${esc(brl(x.pix))}</b>` : ''}</p>`; }
+function precoLinha(prod, tipo) { const x = precoDe(prod); if (!x) return ''; if (tipo) return `<p class="peq precos-l">💲 bico ${tipo === 'PRAZO' ? 'a prazo' : 'à vista'}: <b>${esc(brl(tipo === 'PRAZO' ? (x.prazo || x.vista) : x.vista))}</b>${x.pix ? ` · PIX QR <b class="pix">${esc(brl(x.pix))}</b>` : ''}</p>`; return `<p class="peq precos-l">💲 à vista <b>${esc(brl(x.vista))}</b>${x.prazo ? ` · a prazo <b>${esc(brl(x.prazo))}</b>` : ''}${x.pix ? ` · PIX QR <b class="pix">${esc(brl(x.pix))}</b>` : ''}</p>`; }
 function precosHtml(prods) { const u = prods.filter((p, i, l) => p && l.indexOf(p) === i && precoDe(p)); return u.length ? `<div class="precos-box">${u.map(p => `<div><b>${esc(p)}</b> ${precoLinha(p)}</div>`).join('')}</div>` : ''; }
 function avisoPix() { const p = S.posto || {}; return p.PixMensagem ? `<div class="aviso-pix">⚡ ${esc(p.PixMensagem)}${p.PixFormas ? `<br><span class="peq">Formas com desconto: ${esc(p.PixFormas)}</span>` : ''}</div>` : ''; }
 async function telaPrecos() {

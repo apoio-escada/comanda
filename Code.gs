@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.3.0';
+const VERSAO_SERVIDOR = '1.4.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -12,7 +12,7 @@ const LINHAS_RECENTES = 4000; // comandas/mensagens lidas por clique (as mais no
 const ABAS = {
   Config: ['Chave', 'Valor'],
   Postos: ['Codigo', 'Nome', 'Ativo', 'Bicos', 'BicosArla', 'AlertaAmareloMin', 'AlertaVermelhoMin', 'ImprimirModo', 'ImprimirDestino', 'AgenteNome', 'TrocaPosto',
-    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem'],
+    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad'],
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
   Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario'],
@@ -24,7 +24,7 @@ const ABAS = {
   Acessos: ['Id', 'Login', 'Nome', 'Perfil', 'Posto', 'Inicio', 'UltimoSinal', 'Aparelho'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
-const JSON_COLS = ['Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
+const JSON_COLS = ['BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
 const PERFIS = ['FRENTISTA', 'CAIXA', 'LIDER', 'GERENTE', 'ADMIN'];
 const NIVEL = { FRENTISTA: 1, CAIXA: 2, LIDER: 3, GERENTE: 4, ADMIN: 5 };
 const ABERTOS = ['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'];
@@ -270,9 +270,15 @@ function bicosDe_(s) {
     const i = x.indexOf('='); return i < 0 ? { bico: x, produto: '' } : { bico: x.slice(0, i).trim(), produto: x.slice(i + 1).trim() };
   });
 }
+/** Cadastro completo dos bicos: nº, produto, preço (VISTA/PRAZO), área (OTTO/DIESEL/ARLA), ilha, série da bomba, tanque, capacidade, lacrado + motivo. */
+function bicosCad_(p) {
+  const cad = Array.isArray(p.BicosCad) ? p.BicosCad : jp_(p.BicosCad, []);
+  if (cad.length) return cad;
+  return bicosDe_(p.Bicos).concat(bicosDe_(p.BicosArla)).map(b => ({ bico: b.bico, produto: b.produto, preco: 'VISTA', area: /ARLA/i.test(b.produto) ? 'ARLA' : /DIESEL/i.test(b.produto) ? 'DIESEL' : 'OTTO', ilha: '', serie: '', tanque: '', capacidade: '', lacrado: false, motivo: '' }));
+}
 function pubPosto_(p) {
   return {
-    Codigo: p.Codigo, Nome: p.Nome, Bicos: bicosDe_(p.Bicos), BicosArla: bicosDe_(p.BicosArla),
+    Codigo: p.Codigo, Nome: p.Nome, Bicos: bicosCad_(p), BicosArla: [],
     AlertaAmareloMin: +p.AlertaAmareloMin || 10, AlertaVermelhoMin: +p.AlertaVermelhoMin || 15,
     ImprimirModo: p.ImprimirModo || 'NAO', ImprimirDestino: p.ImprimirDestino || 'CAIXA', AgenteNome: p.AgenteNome || '', TrocaPosto: p.TrocaPosto || '',
     ImpressaoFormato: p.ImpressaoFormato || 'RESUMIDA', AtualizarSeg: Math.max(20, +p.AtualizarSeg || 60), PrecoValidadeHoras: +p.PrecoValidadeHoras || 24,
@@ -330,6 +336,10 @@ function criarComanda_(u, posto, req) {
   const placa = normPlaca_(d.placa);
   if (!placa && !txt_(d.empresa) && !txt_(d.motorista)) return { erro: 'Informe a placa (ou o motorista/empresa).' };
   if (!it.ab.length && !it.ar.length && !it.pr.length) return { erro: 'Adicione pelo menos um abastecimento, ARLA ou produto.' };
+  const lac = bicosCad_(posto).filter(b => b.lacrado).map(b => b.bico.replace(/^0+/, ''));
+  const usados = it.ab.map(a => a.bico).concat(it.ar.filter(a => a.tipo === 'BICO').map(a => a.bico)).map(b => String(b).replace(/^0+/, ''));
+  const bl = usados.find(b => lac.indexOf(b) >= 0);
+  if (bl) return { erro: 'Bico ' + bl + ' está LACRADO. Fale com o líder.' };
   const res = comTrava_(() => {
     const recentes = ler_('Comandas', LINHAS_RECENTES);
     if (req.idLocal) { const ja = recentes.find(k => k.IdLocal === req.idLocal && k.Frentista === u.Login); if (ja) return { ok: true, comanda: pubComanda_(ja, u), repetida: true }; }
@@ -709,6 +719,14 @@ function salvarPosto_(u, posto, req) {
     if ('PerguntasCaptacao' in d) p.PerguntasCaptacao = String(d.PerguntasCaptacao || '').slice(0, 3000);
     ['AlertaAmareloMin', 'AlertaVermelhoMin', 'PrecoValidadeHoras', 'ToleranciaEscalaMin'].forEach(k => { if (k in d) p[k] = String(Math.max(0, Math.min(999, parseInt(d[k], 10) || 0))); });
     if ('AtualizarSeg' in d) p.AtualizarSeg = String(Math.max(20, Math.min(600, parseInt(d.AtualizarSeg, 10) || 60)));
+    if (Array.isArray(d.BicosCad)) {
+      const vistos = {};
+      p.BicosCad = d.BicosCad.slice(0, 60).map(b => ({ bico: txt_(b.bico, 6), produto: txt_(b.produto, 60), preco: b.preco === 'PRAZO' ? 'PRAZO' : 'VISTA', area: ['OTTO', 'DIESEL', 'ARLA'].indexOf(b.area) >= 0 ? b.area : 'OTTO',
+        ilha: txt_(b.ilha, 10), serie: txt_(b.serie, 40), tanque: txt_(b.tanque, 30), capacidade: numTxt_(b.capacidade), lacrado: !!b.lacrado, motivo: txt_(b.motivo, 200) }))
+        .filter(b => b.bico && !vistos[b.bico.replace(/^0+/, '')] && (vistos[b.bico.replace(/^0+/, '')] = 1));
+      p.Bicos = p.BicosCad.map(b => b.bico + '=' + b.produto).join(';'); p.BicosArla = '';
+      log_(u.Login, 'BICOS', p.BicosCad.map(b => b.bico + (b.lacrado ? ' LACRADO' : '')).join(','));
+    }
     if ('MaxRascunhos' in d) p.MaxRascunhos = String(Math.max(1, Math.min(4, parseInt(d.MaxRascunhos, 10) || 2)));
     if (['RESUMIDA', 'COMPLETA'].indexOf(d.ImpressaoFormato) >= 0) p.ImpressaoFormato = d.ImpressaoFormato;
     if (['AMBOS', 'BIPE', 'FALA', 'NAO'].indexOf(d.SomAviso) >= 0) p.SomAviso = d.SomAviso;
