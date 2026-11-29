@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.8.1';
+const VERSAO_SERVIDOR = '1.9.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -24,6 +24,7 @@ const ABAS = {
   Acessos: ['Id', 'Login', 'Nome', 'Perfil', 'Posto', 'Inicio', 'UltimoSinal', 'Aparelho'],
   Impressoes: ['Id', 'Posto', 'App', 'Titulo', 'Html', 'Formato', 'AlturaMm', 'Agente', 'Impressora', 'Status', 'CriadoEm', 'Usuario', 'PegoEm', 'PegoPor', 'ConcluidoEm', 'Erro'],
   Fotos: ['Id', 'Posto', 'ComandaId', 'Tipo', 'CriadoEm', 'Usuario', 'Dados'],
+  Rascunhos: ['Id', 'Posto', 'Login', 'Nome', 'Slot', 'Bicos', 'Placa', 'Inicio', 'AtualizadoEm', 'Dados', 'FotoIds'],
   Agentes: ['Nome', 'Posto', 'Impressoras', 'Padrao', 'Versao', 'UltimoSinal', 'Computador'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
@@ -114,8 +115,68 @@ const ACOES = {
   salvarCliente: [3, salvarCliente_],
   produtos: [3, produtosLista_],
   salvarProduto: [3, salvarProduto_],
-  importarTroca: [3, importarTroca_]
+  importarTroca: [3, importarTroca_],
+  salvarRascunho: [1, salvarRascunho_],
+  meusRascunhos: [1, meusRascunhos_],
+  apagarRascunho: [1, apagarRascunho_],
+  abastecendo: [2, abastecendo_]
 };
+
+/* ================= RASCUNHOS NO SERVIDOR (v1.9.0) =================
+ * A comanda em montagem fica no aparelho E no servidor: se cair a internet, trocar de celular ou sair,
+ * o frentista entra de novo e continua de onde parou. Caixa e líder veem os bicos em abastecimento (aba ⛽ Abastecendo).
+ * Fotos do rascunho ficam na aba Fotos com ComandaId = 'R:<Id do rascunho>' e são apagadas quando a comanda é enviada ou limpa.
+ */
+const RASC_HORAS = 12;
+function idRasc_(u, slot) { return u.Login + '|' + txt_(slot, 4); }
+function apagarFotosRasc_(rid, manter) {
+  const sh = aba_('Fotos'), l = ler_('Fotos', 5000).filter(f => f.ComandaId === 'R:' + rid && (!manter || manter.indexOf(f.Id) < 0));
+  l.sort((a, b) => b._l - a._l).forEach(f => sh.deleteRow(f._l));
+}
+function salvarRascunho_(u, posto, req) {
+  const slot = txt_(req.slot, 4); if (!/^c\d$/.test(slot)) return { erro: 'Rascunho inválido.' };
+  const d = req.dados || {}, rid = idRasc_(u, slot);
+  return comTrava_(() => {
+    const ag = agora_(), r = ler_('Rascunhos').find(x => x.Id === rid) || { Id: rid, Inicio: ag };
+    const novas = (req.fotosNovas || []).slice(0, 8).filter(f => f && f.dados && String(f.dados).length < 120000).map(f => {
+      const id = uuid_(); gravar_('Fotos', { Id: id, Posto: posto.Codigo, ComandaId: 'R:' + rid, Tipo: f.tipo === 'BOMBA' ? 'BOMBA' : 'PLACA', CriadoEm: ag, Usuario: u.Login, Dados: f.dados });
+      return { idLocal: txt_(f.idLocal, 40), id: id };
+    });
+    const manter = (req.fotoIds || []).map(String).concat(novas.map(x => x.id));
+    if (String(r.FotoIds || '[]') !== '[]' || req.fotoIds) apagarFotosRasc_(rid, manter);
+    const bicos = (d.ab || []).map(a => a.bico).concat((d.ar || []).filter(a => a.tipo === 'BICO').map(a => a.bico)).concat(d.bicos || []).filter((b, i, l) => b && l.indexOf(b) === i);
+    Object.assign(r, { Posto: posto.Codigo, Login: u.Login, Nome: u.Nome, Slot: slot, Bicos: bicos.join(','), Placa: normPlaca_(d.placa), AtualizadoEm: ag, Dados: JSON.stringify(d).slice(0, 45000), FotoIds: JSON.stringify(manter) });
+    if (!r.Inicio) r.Inicio = ag;
+    gravar_('Rascunhos', r);
+    return { ok: true, em: ag, fotos: novas };
+  });
+}
+function meusRascunhos_(u, posto) {
+  const l = ler_('Rascunhos').filter(x => x.Login === u.Login && x.Posto === posto.Codigo);
+  if (!l.length) return { ok: true, lista: [] };
+  const fotos = ler_('Fotos', 5000);
+  return { ok: true, lista: l.map(x => ({ slot: x.Slot, em: x.AtualizadoEm, inicio: x.Inicio, dados: jp_(x.Dados, {}),
+    fotos: fotos.filter(f => f.ComandaId === 'R:' + x.Id).map(f => ({ id: f.Id, tipo: f.Tipo, dados: f.Dados })) })) };
+}
+function apagarRascunho_(u, posto, req) {
+  const rid = idRasc_(u, req.slot);
+  return comTrava_(() => {
+    const r = ler_('Rascunhos').find(x => x.Id === rid);
+    apagarFotosRasc_(rid, null);
+    if (r) aba_('Rascunhos').deleteRow(r._l);
+    return { ok: true };
+  });
+}
+function rascunhosAtivos_(postoCod) {
+  const lim = somaMin_(agora_(), -RASC_HORAS * 60);
+  return ler_('Rascunhos').filter(x => x.Posto === postoCod && x.AtualizadoEm >= lim && (x.Bicos || x.Placa));
+}
+function abastecendo_(u, posto) {
+  const l = rascunhosAtivos_(posto.Codigo).map(x => { const d = jp_(x.Dados, {}); return { login: x.Login, nome: x.Nome, slot: x.Slot, bicos: String(x.Bicos || '').split(',').filter(Boolean), placa: x.Placa, inicio: x.Inicio, em: x.AtualizadoEm,
+    litros: (d.ab || []).reduce((s, a) => s + (Number(String(a.litros || '').replace(',', '.')) || 0), 0), nProd: (d.pr || []).length, nFotos: jp_(x.FotoIds, []).length, empresa: d.empresa || '' }; });
+  l.sort((a, b) => a.inicio < b.inicio ? -1 : 1);
+  return { ok: true, lista: l };
+}
 
 /* ================= ESQUECI A SENHA / PRIMEIRO ACESSO (código por e-mail) ================= */
 function mascaraEmail_(e) { const [a, b] = String(e).split('@'); return (a || '').slice(0, 2) + '***@' + (b || ''); }
@@ -505,6 +566,7 @@ function criarComanda_(u, posto, req) {
     const r = enfileirarAgente_(res.comanda, posto, u);
     res.impressao = r;
   }
+  if (res.ok && /^c\d$/.test(String(req.slot || ''))) { try { apagarRascunho_(u, posto, { slot: req.slot }); } catch (e) { } }
   if (res.ok) res.comanda = pubComanda_(res.comanda, u);
   return res;
 }
@@ -864,7 +926,8 @@ function novidades_(u, posto) {
   const cs = ler_('Comandas', 1500).filter(k => k.Posto === posto.Codigo && (u.Perfil !== 'FRENTISTA' || ehDono_(k, u)) && (k.Data === hoje_() || ABERTOS.indexOf(k.Status) >= 0));
   const assinatura = cs.map(k => k.Id + k.Status + k.AtualizadoEm).join('|');
   let h = 0; for (let i = 0; i < assinatura.length; i++) h = (h * 31 + assinatura.charCodeAt(i)) | 0;
-  return { ok: true, versao: VERSAO_SERVIDOR, mudou: String(h), enviadas: cs.filter(k => k.Status === 'ENVIADA').length, ultimaEnviada: (cs.filter(k => k.Status === 'ENVIADA').pop() || {}).Id || '',
+  const ab = NIVEL[u.Perfil] >= 2 ? rascunhosAtivos_(posto.Codigo) : [];
+  return { ok: true, versao: VERSAO_SERVIDOR, abastecendo: ab.length, abastAssin: ab.map(r => r.Id + r.AtualizadoEm).join('|').length + ':' + ab.length, mudou: String(h), enviadas: cs.filter(k => k.Status === 'ENVIADA').length, ultimaEnviada: (cs.filter(k => k.Status === 'ENVIADA').pop() || {}).Id || '',
     ultimaMsg: ult ? { Id: ult.Id, DeNome: ult.DeNome, Texto: ult.Texto.slice(0, 120) } : null };
 }
 function naoLidas_(u, postoCod) {
