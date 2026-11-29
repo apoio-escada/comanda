@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.11.1';
+const VERSAO_SERVIDOR = '1.11.2';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -93,6 +93,7 @@ const ACOES = {
   acessos: [3, acessos_],
   importarProdutos: [3, importarProdutos_],
   importarParciais: [3, importarParciais_],
+  importarClientes: [3, importarClientes_],
   novoPosto: [5, novoPosto_],
   agentes: [2, agentes_],
   adicionarItens: [1, adicionarItens_],
@@ -1587,5 +1588,22 @@ function importarParciais_(u, posto) {
     CacheService.getScriptCache().remove('EST_' + pp);
     log_(u.Login, 'IMPORTOU_PARCIAIS', n + ' produtos');
     return { ok: true, msg: n + ' produto(s) atualizados pelo estoque único do Parciais (' + rel.length + ' no relatório).' };
+  });
+}
+
+/** Ajustes › Clientes › "Subir ranking de clientes (B2Click)": só código e nome; quem já existe mantém placas e observações. */
+function importarClientes_(u, posto, req) {
+  const lista = (req.lista || []).slice(0, 3000).map(x => ({ Codigo: txt_(x.Codigo, 30), Nome: txt_(x.Nome, 120) })).filter(x => /^\d+$/.test(x.Codigo) && x.Nome);
+  if (!lista.length) return { erro: 'Nenhum cliente com código e nome.' };
+  return comTrava_(() => {
+    const todos = ler_('Clientes'), por = {}, novos = []; todos.forEach(c => { por[c.Codigo] = c; }); let at = 0;
+    lista.forEach(x => { const c = por[x.Codigo];
+      if (c) { if (c.Nome !== x.Nome) { c.Nome = x.Nome; c.AtualizadoEm = agora_(); at++; } return; }
+      const n = { Codigo: x.Codigo, Nome: x.Nome, Empresa: '', Placas: '', ObsImprimir: '', ObsInterna: '', Postos: posto.Codigo, AtualizadoEm: agora_() }; novos.push(n); por[x.Codigo] = n; });
+    const sh = aba_('Clientes'), cab = cab_(sh), linha = o => cab.map(k => k && o[k] != null ? (typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])) : '');
+    if (at && todos.length) sh.getRange(todos[0]._l, 1, todos.length, cab.length).setNumberFormat('@').setValues(todos.map(linha));
+    if (novos.length) anexarLinhas_('Clientes', novos); else inval_('Clientes');
+    log_(u.Login, 'IMPORTOU_CLIENTES', novos.length + ' novos, ' + at + ' nomes atualizados');
+    return { ok: true, msg: novos.length + ' cliente(s) novo(s) e ' + at + ' nome(s) atualizado(s).' };
   });
 }

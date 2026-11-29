@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.13.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.13.1'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -939,7 +939,7 @@ async function ajUsuarios(jaSinc) {
 }
 async function ajClientes(q) {
   const j = await api('clientes', { q: q || '' });
-  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Clientes</h2><button class="btn btn-oleo btn-peq" id="clNovo">+ Novo</button></div>
+  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Clientes</h2><div class="botoes"><button class="btn btn-peq" id="clRank">📄 Subir ranking de clientes (B2Click)</button><button class="btn btn-oleo btn-peq" id="clNovo">+ Novo</button></div></div>
     <input id="clQ" type="search" placeholder="Buscar por código, nome, empresa ou placa" value="${esc(q || '')}">
     <p class="suave peq">${j.total} cliente(s)${j.total > 100 ? ' – mostrando 100' : ''}. A obs. para imprimir sai na comanda; a obs. interna aparece só na tela do caixa.</p>
     <ul class="cards">${j.lista.map((c, i) => `<li><button class="card linha" data-c="${i}"><span><b>${esc(c.Nome)}</b> <span class="suave peq">cód. ${esc(c.Codigo)}</span></span><span class="peq suave">${esc(c.Empresa)} ${c.Placas ? '· ' + esc(c.Placas) : ''}</span>${c.ObsImprimir ? `<span class="peq">📌 ${esc(c.ObsImprimir)}</span>` : ''}${c.ObsInterna ? `<span class="peq interna">🔒 ${esc(c.ObsInterna)}</span>` : ''}</button></li>`).join('')}</ul></div>`;
@@ -960,6 +960,7 @@ async function ajClientes(q) {
     });
   };
   $('#clNovo').onclick = () => form(null);
+  $('#clRank').onclick = importarRankingClientes;
   $$('[data-c]').forEach(b => { b.onclick = () => form(j.lista[+b.dataset.c]); });
 }
 async function ajProdutos(q) {
@@ -1097,12 +1098,37 @@ async function lerPlanilhaArquivo(f) {
 function mapearColunas(linhas) {
   const alvo = { Codigo: /^(cod(igo)?|c[oó]d\.?|codigo produto|cod\.? produto|c[oó]digo interno)$/i, Nome: /(descri|produto|nome)/i, Barras: /(barra|ean|gtin)/i, Grupo: /(grupo|setor|categoria)/i, Preco: /(pre[cç]o|valor venda|venda|unit)/i };
   for (let i = 0; i < Math.min(15, linhas.length); i++) {
-    const cab = linhas[i].map(x => String(x).trim()), m = {};
+    const cab = linhas[i].map(x => String(x).trim()), m = {}, U = cab.map(h => h.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+    if (cab.filter(Boolean).length < 3) continue; // linhas de cabeçalho do relatório ("Exibir código interno…")
+    // relatório de estoque do B2Click: PRODUTO = código, NOME = descrição, NOME_GRUPO = grupo, PRECO = preço de venda
+    if (U.includes('PRODUTO') && U.includes('NOME')) { m.Codigo = U.indexOf('PRODUTO'); m.Nome = U.indexOf('NOME'); if (U.includes('NOME_GRUPO')) m.Grupo = U.indexOf('NOME_GRUPO'); if (U.includes('BARRAS')) m.Barras = U.indexOf('BARRAS'); if (U.includes('PRECO')) m.Preco = U.indexOf('PRECO'); }
     cab.forEach((h, k) => { const hn = h.normalize('NFD').replace(/[̀-ͯ]/g, ''); Object.entries(alvo).forEach(([c, re]) => { if (m[c] === undefined && re.test(hn) && !(c === 'Nome' && /barra/i.test(hn)) && !(c === 'Codigo' && /barra/i.test(hn))) m[c] = k; }); });
     if (m.Codigo === undefined) cab.forEach((h, k) => { if (m.Codigo === undefined && /c[oó]d/i.test(h) && !/barra/i.test(h)) m.Codigo = k; });
     if (m.Codigo !== undefined && (m.Nome !== undefined || m.Preco !== undefined)) return { linha: i, m, cab };
   }
   return null;
+}
+/** Relatório "Ranking de clientes" do B2Click: só código e nome do cliente (valor e lucro não são enviados). */
+async function importarRankingClientes() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try {
+      const L = await lerPlanilhaArquivo(f), U = r => r.map(x => String(x).trim().toUpperCase());
+      const hi = L.findIndex(r => U(r).includes('CODIGO') && U(r).includes('NOME'));
+      if (hi < 0) throw new Error('Não achei as colunas CODIGO e NOME (relatório Ranking de clientes do B2Click).');
+      const H = U(L[hi]), cE = H.indexOf('COD_EMPRESA'), cF = H.indexOf('NOME_FANTASIA'), cC = H.indexOf('CODIGO'), cN = H.indexOf('NOME');
+      const rows = L.slice(hi + 1).map(r => ({ e: cE >= 0 ? String(r[cE]).replace(/\.0+$/, '').trim() : '', f: cF >= 0 ? String(r[cF]).trim() : '', Codigo: String(r[cC] ?? '').replace(/\.0+$/, '').trim(), Nome: String(r[cN] ?? '').trim().slice(0, 120) })).filter(r => /^\d+$/.test(r.Codigo) && r.Nome);
+      const emps = {}; rows.forEach(r => { emps[r.e] = emps[r.e] || { f: r.f, n: 0 }; emps[r.e].n++; });
+      const meu = String(S.posto.ParciaisPosto || S.posto.Codigo), pad = emps[meu] ? meu : Object.keys(emps)[0];
+      const m = abrirModal('Ranking de clientes', `<p>Arquivo <b>${esc(f.name)}</b>: ${rows.length} clientes.</p>
+        <div class="campo"><label for="rkE">Empresa do B2Click</label><select id="rkE">${Object.entries(emps).map(([e, x]) => `<option value="${esc(e)}" ${e === pad ? 'selected' : ''}>${esc(e)} ${esc(x.f)} (${x.n})</option>`).join('')}</select></div>
+        <p class="suave peq">Entram só o código e o nome do cliente (valores e lucro do relatório não são enviados). Cliente que já existe mantém placas e observações; clientes novos ficam só para este posto (${esc(S.posto.Nome)}).</p>
+        <div class="botoes fim"><button class="btn btn-oleo" id="rkOk">Importar</button></div>`);
+      $('#rkOk', m.el).onclick = e => ocupado(e.currentTarget, async () => { const e2 = $('#rkE', m.el).value, lista = rows.filter(r => r.e === e2).map(r => ({ Codigo: r.Codigo, Nome: r.Nome })); const r = await api('importarClientes', { lista }); m.fechar(); toast(r.msg); ajClientes(); });
+    } catch (e) { toast(e.message, 'erro'); }
+  };
+  inp.click();
 }
 async function importarArquivoProdutos() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
