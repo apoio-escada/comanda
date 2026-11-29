@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.13.2'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.13.3'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -1124,7 +1124,8 @@ async function importarRankingClientes() {
       const H = U(L[hi]), cE = H.indexOf('COD_EMPRESA'), cF = H.indexOf('NOME_FANTASIA'), cC = H.indexOf('CODIGO'), cN = H.indexOf('NOME');
       const rows = L.slice(hi + 1).map(r => ({ e: cE >= 0 ? String(r[cE]).replace(/\.0+$/, '').trim() : '', f: cF >= 0 ? String(r[cF]).trim() : '', Codigo: String(r[cC] ?? '').replace(/\.0+$/, '').trim(), Nome: String(r[cN] ?? '').trim().slice(0, 120) })).filter(r => /^\d+$/.test(r.Codigo) && r.Nome);
       const emps = {}; rows.forEach(r => { emps[r.e] = emps[r.e] || { f: r.f, n: 0 }; emps[r.e].n++; });
-      const meu = String(S.posto.ParciaisPosto || S.posto.Codigo), pad = emps[meu] ? meu : Object.keys(emps)[0];
+      const nz = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/POSTO|PICHILAU/g, '').replace(/\s+/g, ' ').trim();
+      const meu = [S.posto.ParciaisPosto, S.posto.Codigo].map(x => String(x || '')).find(x => emps[x]) || Object.keys(emps).find(e => emps[e].f && (nz(S.posto.Nome).includes(nz(emps[e].f)) || nz(emps[e].f) === nz(S.posto.Codigo))), pad = meu || Object.keys(emps)[0];
       const m = abrirModal('Ranking de clientes', `<p>Arquivo <b>${esc(f.name)}</b>: ${rows.length} clientes.</p>
         <div class="campo"><label for="rkE">Empresa do B2Click</label><select id="rkE">${Object.entries(emps).map(([e, x]) => `<option value="${esc(e)}" ${e === pad ? 'selected' : ''}>${esc(e)} ${esc(x.f)} (${x.n})</option>`).join('')}</select></div>
         <p class="suave peq">Entram só o código e o nome do cliente (valores e lucro do relatório não são enviados). Cliente que já existe mantém placas e observações; clientes novos ficam só para este posto (${esc(S.posto.Nome)}).</p>
