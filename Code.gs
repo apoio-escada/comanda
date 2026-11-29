@@ -60,6 +60,11 @@ function rotear_(req) {
     if (a === 'sair') { apagarSessao_(req.token); return { ok: true }; }
     if (a === 'trocarSenha') { const rt = trocarSenha_(u, req); try { CacheService.getScriptCache().remove('ses_' + req.token); } catch (e) { } return rt; }
     if (u.TrocarSenha === 'SIM') return { erro: 'TROCAR_SENHA' };
+    // novidades sem mudança: responde sem abrir a planilha (v1.10.0)
+    if (a === 'novidades' && req.ver) {
+      const pc = String(req.posto || ''), temAcesso = u.Posto === '*' || u.Perfil === 'ADMIN' || String(u.Posto).split(',').map(x => x.trim()).indexOf(pc) >= 0;
+      if (pc && temAcesso && String(req.ver) === verDo_(u, pc)) return { ok: true, mesmo: true, ver: String(req.ver), agora: agora_() };
+    }
     sinal_(req.token);
     const posto = postoDoPedido_(u, req.posto);
     if (!posto) return { erro: 'Sem acesso a este posto.' };
@@ -456,7 +461,12 @@ function comTrava_(fn) {
 }
 
 /* ================= UTIL ================= */
-function tz_() { return config_().TZ || TZ_PADRAO; }
+function tz_() {
+  if (MEMO_.tz) return MEMO_.tz;
+  const c = CacheService.getScriptCache(); let t = c.get('cfg_tz');
+  if (!t) { t = config_().TZ || TZ_PADRAO; c.put('cfg_tz', t, 3600); }
+  return (MEMO_.tz = t);
+}
 function agora_() { return Utilities.formatDate(new Date(), tz_(), "yyyy-MM-dd'T'HH:mm:ss"); }
 function hoje_() { return agora_().slice(0, 10); }
 function minEntre_(a, b) { return Math.round((isoMs_(b) - isoMs_(a)) / 60000); }
