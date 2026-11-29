@@ -63,12 +63,12 @@ function rotear_(req) {
     sinal_(req.token);
     const posto = postoDoPedido_(u, req.posto);
     if (!posto) return { erro: 'Sem acesso a este posto.' };
-    if (a === 'novidades' && req.ver && String(req.ver) === verPosto_(posto.Codigo)) return { ok: true, mesmo: true, ver: String(req.ver), agora: agora_() };
+    if (a === 'novidades' && req.ver && String(req.ver) === verDo_(u, posto.Codigo)) return { ok: true, mesmo: true, ver: String(req.ver), agora: agora_() };
     const F = ACOES[a];
     if (!F) return { erro: 'Ação desconhecida: ' + a };
     if (NIVEL[u.Perfil] < F[0]) return { erro: 'Seu perfil não pode fazer isso.' };
     const r = F[1](u, posto, req) || {};
-    if (!r.erro) { r.naoLidas = naoLidas_(u, posto.Codigo); r.agora = agora_(); }
+    if (!r.erro) { if (['novidades', 'mensagens', 'enviarMensagem', 'inicio'].indexOf(a) >= 0) r.naoLidas = naoLidas_(u, posto.Codigo); r.agora = agora_(); }
     return r;
   } catch (err) {
     log_('sistema', 'ERRO', String(err && err.stack || err).slice(0, 900));
@@ -155,7 +155,7 @@ function salvarRascunho_(u, posto, req) {
   const antes = r ? jp_(r.FotoIds, []) : [], manterIn = (req.fotoIds || []).map(String);
   const mexeFotos = novasIn.length || antes.some(id => manterIn.indexOf(id) < 0);
   // caminho rápido (v1.10.0): linha já existe e não mexe em foto → grava só a própria linha, sem trava (as linhas de rascunho nunca mudam de lugar)
-  if (r && !mexeFotos) { gravar_('Rascunhos', montar(r, manterIn.length ? manterIn : antes)); mudouPosto_(posto.Codigo); return { ok: true, em: ag, fotos: [] }; }
+  if (r && !mexeFotos) { gravar_('Rascunhos', montar(r, manterIn.length ? manterIn : antes)); return { ok: true, em: ag, fotos: [] }; }
   return comTrava_(() => {
     r = ler_('Rascunhos').find(x => x.Id === rid) || { Id: rid };
     const novas = novasIn.map(f => ({ idLocal: txt_(f.idLocal, 40), id: uuid_(), tipo: f.tipo === 'BOMBA' ? 'BOMBA' : 'PLACA', dados: f.dados }));
@@ -179,7 +179,7 @@ function apagarRascunho_(u, posto, req) {
   if (!r || (!r.Dados && String(r.FotoIds || '[]') === '[]')) return { ok: true };
   if (jp_(r.FotoIds, []).length) comTrava_(() => apagarFotosRasc_(rid, null));
   Object.assign(r, { Bicos: '', Placa: '', Inicio: '', Dados: '', FotoIds: '[]', AtualizadoEm: agora_() });
-  gravar_('Rascunhos', r); mudouPosto_(posto.Codigo);
+  gravar_('Rascunhos', r);
   return { ok: true };
 }
 function rascunhosAtivos_(postoCod) {
@@ -358,12 +358,20 @@ function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
 /* v1.10.0 – desempenho: cada aba é lida uma vez por pedido (MEMO_). A trava (comTrava_) limpa as leituras para gravar sempre com dados frescos. */
 let MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null };
 function memoNovo_() { MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null }; }
-function inval_(nome) { Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
+function inval_(nome) {
+  if (ABAS_CACHE.indexOf(nome) >= 0) { try { CacheService.getScriptCache().remove('tab_' + nome); } catch (e) { } } Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
 /* Versão do posto (CacheService): muda a cada gravação de comanda, mensagem, rascunho ou posto. O app manda a última que viu;
    se não mudou, "novidades" responde na hora sem abrir a planilha. */
-const ABAS_VERSAO = ['Comandas', 'Mensagens', 'Rascunhos', 'Postos'];
-function verPosto_(cod) { const c = CacheService.getScriptCache(); let v = c.get('ver_' + cod); if (!v) { v = Date.now().toString(36); c.put('ver_' + cod, v, 21600); } return v; }
-function mudouPosto_(cod) { if (!cod) return; try { CacheService.getScriptCache().put('ver_' + cod, Date.now().toString(36) + Math.random().toString(36).slice(2, 5), 21600); } catch (e) { } }
+const ABAS_VERSAO = ['Comandas', 'Mensagens', 'Postos'];
+function verChave_(k) { const c = CacheService.getScriptCache(); let v = c.get(k); if (!v) { v = Date.now().toString(36); c.put(k, v, 21600); } return v; }
+function mudouChave_(k) { try { CacheService.getScriptCache().put(k, Date.now().toString(36) + Math.random().toString(36).slice(2, 5), 21600); } catch (e) { } }
+function verPosto_(cod) { return verChave_('ver_' + cod); }
+function mudouPosto_(cod) { if (cod) mudouChave_('ver_' + cod); }
+function mudouRasc_(cod) { if (cod) mudouChave_('verr_' + cod); }
+/** Frentista só precisa saber de comandas/mensagens; caixa e líder também dos rascunhos (aba Abastecendo). */
+function verDo_(u, cod) { return NIVEL[u.Perfil] >= 2 ? verPosto_(cod) + '.' + verChave_('verr_' + cod) : verPosto_(cod); }
+/* Abas pequenas que mudam pouco ficam também no CacheService (10 min); gravar nelas apaga o cache. */
+const ABAS_CACHE = ['Postos', 'Config', 'Usuarios', 'Produtos'];
 function aba_(nome) {
   if (MEMO_.sh[nome]) return MEMO_.sh[nome];
   const s = ss_();
@@ -393,7 +401,14 @@ function ler_(nome, ultimas) {
   if (n < 2) return [];
   const cab = cab_(sh);
   const ini = ultimas ? Math.max(2, n - ultimas + 1) : 2, chave = nome + '|' + (ultimas || 0) + '|' + ini + '|' + n;
-  const vals = MEMO_.vals[chave] || (MEMO_.vals[chave] = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues());
+  let vals = MEMO_.vals[chave];
+  if (!vals && !ultimas && ABAS_CACHE.indexOf(nome) >= 0) {
+    const cc = CacheService.getScriptCache(), k = 'tab_' + nome, em = cc.get(k);
+    if (em) { try { const o = JSON.parse(em); if (o.n === n && o.w === cab.length) vals = o.v; } catch (e) { } }
+    if (!vals) { vals = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues(); try { const j = JSON.stringify({ n: n, w: cab.length, v: vals }); if (j.length < 95000) cc.put(k, j, 600); } catch (e) { } }
+    MEMO_.vals[chave] = vals;
+  }
+  if (!vals) vals = MEMO_.vals[chave] = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues();
   return vals.map((v, i) => {
     const o = { _l: ini + i };
     cab.forEach((c, k) => { if (c) o[c] = v[k] === null || v[k] === undefined ? '' : String(v[k]); });
@@ -417,6 +432,7 @@ function gravar_(nome, o) {
   }
   inval_(nome);
   if (ABAS_VERSAO.indexOf(nome) >= 0) mudouPosto_(nome === 'Postos' ? o.Codigo : o.Posto);
+  if (nome === 'Rascunhos') mudouRasc_(o.Posto);
   return o;
 }
 function anexarLinhas_(nome, objs) {
@@ -1013,7 +1029,7 @@ function visivel_(m, u) {
 }
 /** Consulta leve a cada minuto: mensagens novas e mudanças nas comandas. */
 function novidades_(u, posto) {
-  const ver = verPosto_(posto.Codigo);
+  const ver = verDo_(u, posto.Codigo);
   const msgs = ler_('Mensagens', 600).filter(m => m.Posto === posto.Codigo && m.De !== u.Login && visivel_(m, u) && String(m.LidoPor).split(',').indexOf(u.Login) < 0);
   const ult = msgs.length ? msgs[msgs.length - 1] : null;
   const cs = ler_('Comandas', 1500).filter(k => k.Posto === posto.Codigo && (u.Perfil !== 'FRENTISTA' || ehDono_(k, u)) && (k.Data === hoje_() || ABERTOS.indexOf(k.Status) >= 0));
