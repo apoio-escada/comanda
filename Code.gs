@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.9.0';
+const VERSAO_SERVIDOR = '1.10.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -28,6 +28,7 @@ const ABAS = {
   Agentes: ['Nome', 'Posto', 'Impressoras', 'Padrao', 'Versao', 'UltimoSinal', 'Computador'],
   Log: ['Data', 'Usuario', 'Acao', 'Detalhe']
 };
+ABAS.ComandasArquivo = ABAS.Comandas.slice(); ABAS.MensagensArquivo = ABAS.Mensagens.slice(); ABAS.FotosArquivo = ABAS.Fotos.slice();
 const JSON_COLS = ['Escalas', 'Donos', 'Fotos', 'BicosCad', 'Precos', 'Abastecimentos', 'Arla', 'Produtos', 'ObsExtras', 'Sugestao', 'Historico', 'Copias'];
 const PERFIS = ['FRENTISTA', 'CAIXA', 'LIDER', 'GERENTE', 'ADMIN'];
 const NIVEL = { FRENTISTA: 1, CAIXA: 2, LIDER: 3, GERENTE: 4, ADMIN: 5 };
@@ -44,6 +45,7 @@ function doPost(e) {
 function saida_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 function rotear_(req) {
+  memoNovo_();
   try {
     const a = String(req.acao || '');
     if (a === 'login') return login_(req);
@@ -56,11 +58,12 @@ function rotear_(req) {
     const u = sessao_(req.token);
     if (!u) return { erro: 'SESSAO', msg: 'Sua sessão terminou. Entre de novo.' };
     if (a === 'sair') { apagarSessao_(req.token); return { ok: true }; }
-    if (a === 'trocarSenha') return trocarSenha_(u, req);
+    if (a === 'trocarSenha') { const rt = trocarSenha_(u, req); try { CacheService.getScriptCache().remove('ses_' + req.token); } catch (e) { } return rt; }
     if (u.TrocarSenha === 'SIM') return { erro: 'TROCAR_SENHA' };
     sinal_(req.token);
     const posto = postoDoPedido_(u, req.posto);
     if (!posto) return { erro: 'Sem acesso a este posto.' };
+    if (a === 'novidades' && req.ver && String(req.ver) === verPosto_(posto.Codigo)) return { ok: true, mesmo: true, ver: String(req.ver), agora: agora_() };
     const F = ACOES[a];
     if (!F) return { erro: 'Ação desconhecida: ' + a };
     if (NIVEL[u.Perfil] < F[0]) return { erro: 'Seu perfil não pode fazer isso.' };
@@ -128,44 +131,56 @@ const ACOES = {
  * Fotos do rascunho ficam na aba Fotos com ComandaId = 'R:<Id do rascunho>' e são apagadas quando a comanda é enviada ou limpa.
  */
 const RASC_HORAS = 12;
+/** Índice da aba Fotos sem a coluna Dados (pesada); a foto em si só é lida quando precisa (dados()). */
+function fotosIdx_(ultimas) {
+  const sh = aba_('Fotos'), n = sh.getLastRow(); if (n < 2) return [];
+  const cab = cab_(sh), ini = Math.max(2, n - (ultimas || 5000) + 1), iD = cab.indexOf('Dados');
+  const col = c => cab.indexOf(c), w = Math.max(col('Id'), col('ComandaId'), col('Tipo'), col('CriadoEm')) + 1;
+  const v = sh.getRange(ini, 1, n - ini + 1, w).getValues();
+  return v.map((r, i) => ({ _l: ini + i, Id: String(r[col('Id')]), ComandaId: String(r[col('ComandaId')]), Tipo: String(r[col('Tipo')]), CriadoEm: String(r[col('CriadoEm')]), dados: () => String(sh.getRange(ini + i, iD + 1).getValue()) }));
+}
 function idRasc_(u, slot) { return u.Login + '|' + txt_(slot, 4); }
 function apagarFotosRasc_(rid, manter) {
-  const sh = aba_('Fotos'), l = ler_('Fotos', 5000).filter(f => f.ComandaId === 'R:' + rid && (!manter || manter.indexOf(f.Id) < 0));
+  const sh = aba_('Fotos'), l = fotosIdx_(5000).filter(f => f.ComandaId === 'R:' + rid && (!manter || manter.indexOf(f.Id) < 0));
   l.sort((a, b) => b._l - a._l).forEach(f => sh.deleteRow(f._l));
+  inval_('Fotos');
 }
 function salvarRascunho_(u, posto, req) {
   const slot = txt_(req.slot, 4); if (!/^c\d$/.test(slot)) return { erro: 'Rascunho inválido.' };
-  const d = req.dados || {}, rid = idRasc_(u, slot);
+  const d = req.dados || {}, rid = idRasc_(u, slot), ag = agora_();
+  const bicos = (d.ab || []).map(a => a.bico).concat((d.ar || []).filter(a => a.tipo === 'BICO').map(a => a.bico)).concat(d.bicos || []).filter((b, i, l) => b && l.indexOf(b) === i);
+  const novasIn = (req.fotosNovas || []).slice(0, 8).filter(f => f && f.dados && String(f.dados).length < 120000);
+  const montar = (r, manter) => Object.assign(r, { Posto: posto.Codigo, Login: u.Login, Nome: u.Nome, Slot: slot, Bicos: bicos.join(','), Placa: normPlaca_(d.placa), AtualizadoEm: ag, Inicio: r.Inicio || ag, Dados: JSON.stringify(d).slice(0, 45000), FotoIds: JSON.stringify(manter) });
+  let r = ler_('Rascunhos').find(x => x.Id === rid);
+  const antes = r ? jp_(r.FotoIds, []) : [], manterIn = (req.fotoIds || []).map(String);
+  const mexeFotos = novasIn.length || antes.some(id => manterIn.indexOf(id) < 0);
+  // caminho rápido (v1.10.0): linha já existe e não mexe em foto → grava só a própria linha, sem trava (as linhas de rascunho nunca mudam de lugar)
+  if (r && !mexeFotos) { gravar_('Rascunhos', montar(r, manterIn.length ? manterIn : antes)); mudouPosto_(posto.Codigo); return { ok: true, em: ag, fotos: [] }; }
   return comTrava_(() => {
-    const ag = agora_(), r = ler_('Rascunhos').find(x => x.Id === rid) || { Id: rid, Inicio: ag };
-    const novas = (req.fotosNovas || []).slice(0, 8).filter(f => f && f.dados && String(f.dados).length < 120000).map(f => {
-      const id = uuid_(); gravar_('Fotos', { Id: id, Posto: posto.Codigo, ComandaId: 'R:' + rid, Tipo: f.tipo === 'BOMBA' ? 'BOMBA' : 'PLACA', CriadoEm: ag, Usuario: u.Login, Dados: f.dados });
-      return { idLocal: txt_(f.idLocal, 40), id: id };
-    });
-    const manter = (req.fotoIds || []).map(String).concat(novas.map(x => x.id));
-    if (String(r.FotoIds || '[]') !== '[]' || req.fotoIds) apagarFotosRasc_(rid, manter);
-    const bicos = (d.ab || []).map(a => a.bico).concat((d.ar || []).filter(a => a.tipo === 'BICO').map(a => a.bico)).concat(d.bicos || []).filter((b, i, l) => b && l.indexOf(b) === i);
-    Object.assign(r, { Posto: posto.Codigo, Login: u.Login, Nome: u.Nome, Slot: slot, Bicos: bicos.join(','), Placa: normPlaca_(d.placa), AtualizadoEm: ag, Dados: JSON.stringify(d).slice(0, 45000), FotoIds: JSON.stringify(manter) });
-    if (!r.Inicio) r.Inicio = ag;
-    gravar_('Rascunhos', r);
-    return { ok: true, em: ag, fotos: novas };
+    r = ler_('Rascunhos').find(x => x.Id === rid) || { Id: rid };
+    const novas = novasIn.map(f => ({ idLocal: txt_(f.idLocal, 40), id: uuid_(), tipo: f.tipo === 'BOMBA' ? 'BOMBA' : 'PLACA', dados: f.dados }));
+    anexarLinhas_('Fotos', novas.map(f => ({ Id: f.id, Posto: posto.Codigo, ComandaId: 'R:' + rid, Tipo: f.tipo, CriadoEm: ag, Usuario: u.Login, Dados: f.dados })));
+    const manter = manterIn.concat(novas.map(x => x.id));
+    if (antes.some(id => manter.indexOf(id) < 0)) apagarFotosRasc_(rid, manter);
+    gravar_('Rascunhos', montar(r, manter));
+    return { ok: true, em: ag, fotos: novas.map(f => ({ idLocal: f.idLocal, id: f.id })) };
   });
 }
 function meusRascunhos_(u, posto) {
-  const l = ler_('Rascunhos').filter(x => x.Login === u.Login && x.Posto === posto.Codigo);
+  const l = ler_('Rascunhos').filter(x => x.Login === u.Login && x.Posto === posto.Codigo && x.Dados);
   if (!l.length) return { ok: true, lista: [] };
-  const fotos = ler_('Fotos', 5000);
+  const fotos = fotosIdx_(5000);
   return { ok: true, lista: l.map(x => ({ slot: x.Slot, em: x.AtualizadoEm, inicio: x.Inicio, dados: jp_(x.Dados, {}),
-    fotos: fotos.filter(f => f.ComandaId === 'R:' + x.Id).map(f => ({ id: f.Id, tipo: f.Tipo, dados: f.Dados })) })) };
+    fotos: fotos.filter(f => f.ComandaId === 'R:' + x.Id).map(f => ({ id: f.Id, tipo: f.Tipo, dados: f.dados() })) })) };
 }
+/** Enviou ou limpou: a linha fica vazia (não apaga a linha, para as outras não mudarem de lugar). */
 function apagarRascunho_(u, posto, req) {
-  const rid = idRasc_(u, req.slot);
-  return comTrava_(() => {
-    const r = ler_('Rascunhos').find(x => x.Id === rid);
-    apagarFotosRasc_(rid, null);
-    if (r) aba_('Rascunhos').deleteRow(r._l);
-    return { ok: true };
-  });
+  const rid = idRasc_(u, req.slot), r = ler_('Rascunhos').find(x => x.Id === rid);
+  if (!r || (!r.Dados && String(r.FotoIds || '[]') === '[]')) return { ok: true };
+  if (jp_(r.FotoIds, []).length) comTrava_(() => apagarFotosRasc_(rid, null));
+  Object.assign(r, { Bicos: '', Placa: '', Inicio: '', Dados: '', FotoIds: '[]', AtualizadoEm: agora_() });
+  gravar_('Rascunhos', r); mudouPosto_(posto.Codigo);
+  return { ok: true };
 }
 function rascunhosAtivos_(postoCod) {
   const lim = somaMin_(agora_(), -RASC_HORAS * 60);
@@ -176,6 +191,46 @@ function abastecendo_(u, posto) {
     litros: (d.ab || []).reduce((s, a) => s + (Number(String(a.litros || '').replace(',', '.')) || 0), 0), nProd: (d.pr || []).length, nFotos: jp_(x.FotoIds, []).length, empresa: d.empresa || '' }; });
   l.sort((a, b) => a.inicio < b.inicio ? -1 : 1);
   return { ok: true, lista: l };
+}
+
+/* ================= ARQUIVAMENTO (v1.10.0) =================
+ * Planilha leve = servidor rápido. Todo dia (gatilho das 3h): comandas fechadas/canceladas com mais de ARQ_DIAS dias vão para
+ * ComandasArquivo; mensagens antigas para MensagensArquivo; fotos de comandas antigas para FotosArquivo; rascunhos abandonados (>2 dias) são apagados.
+ * 1ª vez: rodar instalarArquivamento() no editor (o José autoriza). Pode rodar arquivarAntigas() à mão.
+ */
+const ARQ_DIAS = 30;
+function moverLinhas_(nome, destino, sair) {
+  const sh = aba_(nome), n = sh.getLastRow(); if (n < 2) return 0;
+  const cab = cab_(sh), vals = sh.getRange(2, 1, n - 1, cab.length).getValues();
+  const vai = [], fica = [];
+  vals.forEach(v => { const o = {}; cab.forEach((c, i) => { o[c] = v[i] === null || v[i] === undefined ? '' : String(v[i]); }); (sair(o) ? vai : fica).push(v); });
+  if (!vai.length) return 0;
+  if (destino) { const d = aba_(destino), dc = cab_(d); const idx = dc.map(c => cab.indexOf(c)); const rows = vai.map(v => idx.map(i => i >= 0 ? v[i] : '')); d.getRange(d.getLastRow() + 1, 1, rows.length, dc.length).setNumberFormat('@').setValues(rows); }
+  sh.getRange(2, 1, n - 1, cab.length).clearContent();
+  if (fica.length) sh.getRange(2, 1, fica.length, cab.length).setNumberFormat('@').setValues(fica);
+  if (n - 1 - fica.length > 0) sh.deleteRows(fica.length + 2, n - 1 - fica.length);
+  inval_(nome); if (destino) inval_(destino);
+  return vai.length;
+}
+function arquivarAntigas() {
+  memoNovo_();
+  const lim = somaMin_(agora_(), -ARQ_DIAS * 1440).slice(0, 10), limMin = somaMin_(agora_(), -2 * 1440);
+  return comTrava_(() => {
+    const antigas = {};
+    const nC = moverLinhas_('Comandas', 'ComandasArquivo', o => { const sai = o.Data < lim && ABERTOS.indexOf(o.Status) < 0; if (sai) antigas[o.Id] = 1; return sai; });
+    const nM = moverLinhas_('Mensagens', 'MensagensArquivo', o => String(o.Data).slice(0, 10) < lim);
+    const nF = moverLinhas_('Fotos', 'FotosArquivo', o => (antigas[o.ComandaId] || String(o.CriadoEm).slice(0, 10) < lim) && String(o.ComandaId).indexOf('R:') !== 0);
+    let nR = 0; ler_('Rascunhos').filter(o => o.Dados && o.AtualizadoEm < limMin).forEach(o => { apagarFotosRasc_(o.Id, null); Object.assign(o, { Bicos: '', Placa: '', Inicio: '', Dados: '', FotoIds: '[]' }); gravar_('Rascunhos', o); nR++; });
+    const nS = moverLinhas_('Sessoes', null, o => o.Expira < agora_());
+    log_('sistema', 'ARQUIVAMENTO', nC + ' comandas, ' + nM + ' mensagens, ' + nF + ' fotos, ' + nR + ' rascunhos, ' + nS + ' sessões');
+    Logger.log('Arquivado: ' + nC + ' comandas, ' + nM + ' mensagens, ' + nF + ' fotos, ' + nR + ' rascunhos, ' + nS + ' sessões');
+    return { comandas: nC, mensagens: nM, fotos: nF, rascunhos: nR, sessoes: nS };
+  });
+}
+function instalarArquivamento() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'arquivarAntigas').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('arquivarAntigas').timeBased().everyDays(1).atHour(3).create();
+  Logger.log('Arquivamento diário instalado (3h).'); return arquivarAntigas();
 }
 
 /* ================= ESQUECI A SENHA / PRIMEIRO ACESSO (código por e-mail) ================= */
@@ -300,7 +355,17 @@ function instalarSincronizacaoDiaria() {
 /* ================= PLANILHA ================= */
 let SS_ = null;
 function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
+/* v1.10.0 – desempenho: cada aba é lida uma vez por pedido (MEMO_). A trava (comTrava_) limpa as leituras para gravar sempre com dados frescos. */
+let MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null };
+function memoNovo_() { MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null }; }
+function inval_(nome) { Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
+/* Versão do posto (CacheService): muda a cada gravação de comanda, mensagem, rascunho ou posto. O app manda a última que viu;
+   se não mudou, "novidades" responde na hora sem abrir a planilha. */
+const ABAS_VERSAO = ['Comandas', 'Mensagens', 'Rascunhos', 'Postos'];
+function verPosto_(cod) { const c = CacheService.getScriptCache(); let v = c.get('ver_' + cod); if (!v) { v = Date.now().toString(36); c.put('ver_' + cod, v, 21600); } return v; }
+function mudouPosto_(cod) { if (!cod) return; try { CacheService.getScriptCache().put('ver_' + cod, Date.now().toString(36) + Math.random().toString(36).slice(2, 5), 21600); } catch (e) { } }
 function aba_(nome) {
+  if (MEMO_.sh[nome]) return MEMO_.sh[nome];
   const s = ss_();
   let sh = s.getSheetByName(nome);
   const cab = ABAS[nome];
@@ -309,6 +374,7 @@ function aba_(nome) {
     sh.getRange(1, 1, 1, cab.length).setValues([cab]);
     sh.getRange(1, 1, 1000, cab.length).setNumberFormat('@');
     sh.setFrozenRows(1);
+    MEMO_.sh[nome] = sh;
     return sh;
   }
   const atual = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
@@ -317,16 +383,17 @@ function aba_(nome) {
     const ini = atual.filter(Boolean).length + 1;
     sh.getRange(1, ini, 1, faltam.length).setValues([faltam]);
   }
+  MEMO_.sh[nome] = sh; MEMO_.cab[nome] = null;
   return sh;
 }
-function cab_(sh) { return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String); }
+function cab_(sh) { const n = sh.getName(); return MEMO_.cab[n] || (MEMO_.cab[n] = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String)); }
 /** Lê a aba como objetos. ultimas = só as N linhas mais novas. */
 function ler_(nome, ultimas) {
   const sh = aba_(nome), n = sh.getLastRow();
   if (n < 2) return [];
   const cab = cab_(sh);
-  const ini = ultimas ? Math.max(2, n - ultimas + 1) : 2;
-  const vals = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues();
+  const ini = ultimas ? Math.max(2, n - ultimas + 1) : 2, chave = nome + '|' + (ultimas || 0) + '|' + ini + '|' + n;
+  const vals = MEMO_.vals[chave] || (MEMO_.vals[chave] = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues());
   return vals.map((v, i) => {
     const o = { _l: ini + i };
     cab.forEach((c, k) => { if (c) o[c] = v[k] === null || v[k] === undefined ? '' : String(v[k]); });
@@ -348,17 +415,27 @@ function gravar_(nome, o) {
     sh.getRange(r, 1, 1, cab.length).setNumberFormat('@').setValues([linha]);
     o._l = r;
   }
+  inval_(nome);
+  if (ABAS_VERSAO.indexOf(nome) >= 0) mudouPosto_(nome === 'Postos' ? o.Codigo : o.Posto);
   return o;
 }
+function anexarLinhas_(nome, objs) {
+  if (!objs || !objs.length) return;
+  const sh = aba_(nome), cab = cab_(sh), r = sh.getLastRow() + 1;
+  const rows = objs.map(o => cab.map(c => { if (!c) return ''; const v = o[c]; return v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); }));
+  sh.getRange(r, 1, rows.length, cab.length).setNumberFormat('@').setValues(rows);
+  inval_(nome);
+}
 function jp_(s, pad) { if (!s) return pad; try { return JSON.parse(s); } catch (e) { return pad; } }
-function config_() { const c = {}; ler_('Config').forEach(r => { c[r.Chave] = r.Valor; }); return c; }
+function config_() { if (MEMO_.cfg) return MEMO_.cfg; const c = {}; ler_('Config').forEach(r => { c[r.Chave] = r.Valor; }); return (MEMO_.cfg = c); }
 function setConfig_(k, v) {
   const l = ler_('Config').find(r => r.Chave === k);
   gravar_('Config', l ? Object.assign(l, { Valor: v }) : { Chave: k, Valor: v });
 }
 function comTrava_(fn) {
   const lk = LockService.getScriptLock();
-  lk.waitLock(15000);
+  lk.waitLock(25000);
+  const cfg = MEMO_.cfg; MEMO_.vals = {}; MEMO_.cfg = cfg;
   try { return fn(); } finally { lk.releaseLock(); }
 }
 
@@ -416,17 +493,23 @@ function limparSessoes_() {
   const l = ler_('Sessoes');
   const velhas = l.filter(s => s.Expira < ag).map(s => s._l).sort((a, b) => b - a);
   velhas.slice(0, 50).forEach(r => sh.deleteRow(r));
+  inval_('Sessoes');
 }
 function sessao_(token) {
   if (!token) return null;
+  const c = CacheService.getScriptCache(), k = 'ses_' + token, em = c.get(k);
+  if (em) { try { const o = JSON.parse(em); if (o.exp >= agora_()) return o.u; } catch (e) { } }
   const s = ler_('Sessoes', 3000).find(x => x.Token === token);
   if (!s || s.Expira < agora_()) return null;
   const u = ler_('Usuarios').find(x => x.Login === s.Login);
-  return u && u.Ativo !== 'NAO' ? u : null;
+  if (!u || u.Ativo === 'NAO') return null;
+  try { const j = JSON.stringify({ exp: s.Expira, u: u }); if (j.length < 90000) c.put(k, j, 120); } catch (e) { }
+  return u;
 }
 /** Marca a hora do último uso (no máximo 1 gravação a cada 2 min por acesso). */
 function sinal_(token) {
   try {
+    const c = CacheService.getScriptCache(); if (c.get('sin_' + token)) return; c.put('sin_' + token, '1', 120);
     const s = ler_('Sessoes', 3000).find(x => x.Token === token);
     if (!s || !s.AcessoId) return;
     const a = ler_('Acessos', 3000).find(x => x.Id === s.AcessoId);
@@ -435,7 +518,8 @@ function sinal_(token) {
   } catch (e) { }
 }
 function apagarSessao_(token) {
-  comTrava_(() => { const s = ler_('Sessoes').find(x => x.Token === token); if (s) aba_('Sessoes').deleteRow(s._l); });
+  comTrava_(() => { const s = ler_('Sessoes').find(x => x.Token === token); if (s) { aba_('Sessoes').deleteRow(s._l); inval_('Sessoes'); } });
+  try { CacheService.getScriptCache().removeAll(['ses_' + token, 'sin_' + token]); } catch (e) { }
 }
 function trocarSenha_(u, req) {
   const nova = String(req.nova || '');
@@ -535,14 +619,19 @@ function criarComanda_(u, posto, req) {
   const usados = it.ab.map(a => a.bico).concat(it.ar.filter(a => a.tipo === 'BICO').map(a => a.bico)).map(b => String(b).replace(/^0+/, ''));
   const bl = usados.find(b => lac.indexOf(b) >= 0);
   if (bl) return { erro: 'Bico ' + bl + ' está LACRADO. Fale com o líder.' };
+  // leituras que não precisam da trava (v1.10.0): clientes, equipe e produtos
+  const sug = acharClientes_(posto.Codigo, placa, d.empresa, 3);
+  const eq = {}; ler_('Usuarios').forEach(x => { eq[x.Login] = x.Nome; });
+  const cad = {}; ler_('Produtos').forEach(x => { cad[x.Codigo] = x; });
+  const cache = CacheService.getScriptCache(), kIdl = req.idLocal ? 'idl_' + u.Login + '_' + txt_(req.idLocal, 40) : '';
+  const repetida = () => { if (!req.idLocal) return null; const id = cache.get(kIdl); const ja = ler_('Comandas', LINHAS_RECENTES).find(k => (id && k.Id === id) || (k.IdLocal === req.idLocal && k.Frentista === u.Login)); return ja ? { ok: true, comanda: ja, repetida: true } : null; };
+  const rep0 = repetida(); if (rep0) { rep0.comanda = pubComanda_(rep0.comanda, u); return rep0; }
   const res = comTrava_(() => {
-    const recentes = ler_('Comandas', LINHAS_RECENTES);
-    if (req.idLocal) { const ja = recentes.find(k => k.IdLocal === req.idLocal && k.Frentista === u.Login); if (ja) return { ok: true, comanda: pubComanda_(ja, u), repetida: true }; }
-    const dia = hoje_(), ag = agora_();
-    const numero = recentes.filter(k => k.Posto === posto.Codigo && k.Data === dia).reduce((m, k) => Math.max(m, +k.Numero || 0), 0) + 1;
-    const sug = acharClientes_(posto.Codigo, placa, d.empresa, 3);
-    const eq = {}; ler_('Usuarios').forEach(x => { eq[x.Login] = x.Nome; });
-    const cad = {}; ler_('Produtos').forEach(x => { cad[x.Codigo] = x; });
+    if (req.idLocal && cache.get(kIdl)) { const r2 = repetida(); if (r2) return r2; }
+    const dia = hoje_(), ag = agora_(), kNum = 'num_' + posto.Codigo + '_' + dia;
+    let ult = Number(cache.get(kNum));
+    if (!ult && ult !== 0 || isNaN(ult)) ult = ler_('Comandas', LINHAS_RECENTES).filter(k => k.Posto === posto.Codigo && k.Data === dia).reduce((m, k) => Math.max(m, +k.Numero || 0), 0);
+    const numero = ult + 1;
     it.pr.forEach(p => { const x = cad[p.codigo]; if (x) { if (!p.barras) p.barras = String(x.Barras || '').split(/[;,\s]+/)[0] || ''; if (!p.nome) p.nome = x.Nome; } });
     it.pr.forEach(p => { if (!p.vendedor) p.vendedor = u.Login; p.vendedorNome = eq[p.vendedor] || p.vendedorNome || p.vendedor; });
     it.ab.forEach(a => { if (!a.vendedor) a.vendedor = u.Login; a.vendedorNome = eq[a.vendedor] || a.vendedor; });
@@ -559,6 +648,7 @@ function criarComanda_(u, posto, req) {
     c.Fotos = gravarFotos_(d.fotos, posto, c, u, ag);
     avisarDaCasa_(c, sug.length ? sug[0].Codigo : '', u);
     gravar_('Comandas', c);
+    cache.put(kNum, String(numero), 21600); if (kIdl) cache.put(kIdl, c.Id, 21600);
     log_(u.Login, 'COMANDA_CRIADA', '#' + numero + ' ' + mascaraPlaca_(placa));
     return { ok: true, comanda: c };
   });
@@ -828,8 +918,10 @@ function agentesOnline_(posto) {
   return ler_('Agentes').filter(a => a.Posto === posto).map(a => ({ Nome: a.Nome, Impressoras: jp_(a.Impressoras, []), Padrao: a.Padrao, Versao: a.Versao, UltimoSinal: a.UltimoSinal, online: minEntre_(a.UltimoSinal, ag) <= 2 }));
 }
 function gravarFotos_(lista, posto, c, u, ag) {
-  return (lista || []).slice(0, 8).filter(f => /^data:image\/(jpeg|png|webp);base64,/.test(String(f.dados || '')) && String(f.dados).length <= 48000)
-    .map(f => { const id = uuid_(), tipo = f.tipo === 'PLACA' ? 'PLACA' : f.tipo === 'BOMBA' ? 'BOMBA' : 'OUTRA'; gravar_('Fotos', { Id: id, Posto: posto.Codigo, ComandaId: c.Id, Tipo: tipo, CriadoEm: ag, Usuario: u.Login, Dados: String(f.dados) }); return { id, tipo }; });
+  const l = (lista || []).slice(0, 8).filter(f => /^data:image\/(jpeg|png|webp);base64,/.test(String(f.dados || '')) && String(f.dados).length <= 48000)
+    .map(f => ({ Id: uuid_(), Posto: posto.Codigo, ComandaId: c.Id, Tipo: f.tipo === 'PLACA' ? 'PLACA' : f.tipo === 'BOMBA' ? 'BOMBA' : 'OUTRA', CriadoEm: ag, Usuario: u.Login, Dados: String(f.dados) }));
+  anexarLinhas_('Fotos', l);
+  return l.map(f => ({ id: f.Id, tipo: f.Tipo }));
 }
 const ehDono_ = (c, u) => c.Frentista === u.Login || (c.Donos || []).indexOf(u.Login) >= 0;
 /** Outro frentista (ou o caixa) acrescenta abastecimento/produto na mesma comanda. */
@@ -859,7 +951,7 @@ function fotos_(u, posto, req) {
   const c = acharComanda_(req.id);
   if (!c || c.Posto !== posto.Codigo) return { erro: 'Comanda não encontrada.' };
   if (u.Perfil === 'FRENTISTA' && !ehDono_(c, u)) return { erro: 'Esta comanda não é sua.' };
-  return { ok: true, lista: ler_('Fotos', 5000).filter(f => f.ComandaId === c.Id).map(f => ({ Tipo: f.Tipo, CriadoEm: f.CriadoEm, Dados: f.Dados })) };
+  return { ok: true, lista: fotosIdx_(5000).filter(f => f.ComandaId === c.Id).map(f => ({ Tipo: f.Tipo, CriadoEm: f.CriadoEm, Dados: f.dados() })) };
 }
 function agentes_(u, posto) { return { ok: true, lista: agentesOnline_(posto.Codigo) }; }
 function chaveAgente_(u, posto, req) {
@@ -921,13 +1013,14 @@ function visivel_(m, u) {
 }
 /** Consulta leve a cada minuto: mensagens novas e mudanças nas comandas. */
 function novidades_(u, posto) {
-  const msgs = ler_('Mensagens', 300).filter(m => m.Posto === posto.Codigo && m.De !== u.Login && visivel_(m, u) && String(m.LidoPor).split(',').indexOf(u.Login) < 0);
+  const ver = verPosto_(posto.Codigo);
+  const msgs = ler_('Mensagens', 600).filter(m => m.Posto === posto.Codigo && m.De !== u.Login && visivel_(m, u) && String(m.LidoPor).split(',').indexOf(u.Login) < 0);
   const ult = msgs.length ? msgs[msgs.length - 1] : null;
   const cs = ler_('Comandas', 1500).filter(k => k.Posto === posto.Codigo && (u.Perfil !== 'FRENTISTA' || ehDono_(k, u)) && (k.Data === hoje_() || ABERTOS.indexOf(k.Status) >= 0));
   const assinatura = cs.map(k => k.Id + k.Status + k.AtualizadoEm).join('|');
   let h = 0; for (let i = 0; i < assinatura.length; i++) h = (h * 31 + assinatura.charCodeAt(i)) | 0;
   const ab = NIVEL[u.Perfil] >= 2 ? rascunhosAtivos_(posto.Codigo) : [];
-  return { ok: true, versao: VERSAO_SERVIDOR, abastecendo: ab.length, abastAssin: ab.map(r => r.Id + r.AtualizadoEm).join('|').length + ':' + ab.length, mudou: String(h), enviadas: cs.filter(k => k.Status === 'ENVIADA').length, ultimaEnviada: (cs.filter(k => k.Status === 'ENVIADA').pop() || {}).Id || '',
+  return { ok: true, ver: ver, versao: VERSAO_SERVIDOR, abastecendo: ab.length, abastAssin: ab.map(r => r.Id + r.AtualizadoEm).join('|').length + ':' + ab.length, mudou: String(h), enviadas: cs.filter(k => k.Status === 'ENVIADA').length, ultimaEnviada: (cs.filter(k => k.Status === 'ENVIADA').pop() || {}).Id || '',
     ultimaMsg: ult ? { Id: ult.Id, DeNome: ult.DeNome, Texto: ult.Texto.slice(0, 120) } : null };
 }
 function naoLidas_(u, postoCod) {

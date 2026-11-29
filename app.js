@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.11.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.12.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -984,8 +984,9 @@ const cfgAvisos = () => Object.assign({ som: 'POSTO', notif: true }, ls('cmd_avi
 let VIG = null, AUDIO = null;
 function iniciarVigia() {
   pararVigia();
-  const seg = Math.max(20, (S.posto && S.posto.AtualizarSeg) || 60);
-  VIG = { t: setInterval(vigiar, seg * 1000), mudou: null, msg: null, enviadas: null, ultEnv: null, status: null };
+  // v1.12.0: frentista confere a cada 45 s ou mais; caixa/líder no tempo do posto (mínimo 15 s)
+  const base = (S.posto && S.posto.AtualizarSeg) || 60, seg = (S.user || {}).Perfil === 'FRENTISTA' ? Math.max(45, base) : Math.max(15, base);
+  VIG = { t: setInterval(vigiar, seg * 1000), ver: '', mudou: null, msg: null, enviadas: null, ultEnv: null, status: null };
   vigiar(true);
 }
 function pararVigia() { if (VIG) clearInterval(VIG.t); VIG = null; }
@@ -1004,7 +1005,9 @@ async function vigiar(primeira) {
   if (lerSaida().length) enviarSaida();
   syncRascPendentes();
   let j;
-  try { j = await api('novidades'); } catch (e) { return; }
+  try { j = await api('novidades', { ver: (VIG && VIG.ver) || '' }); } catch (e) { return; }
+  if (j.mesmo) return; // nada mudou no posto desde a última conferência (resposta rápida do servidor)
+  if (VIG && j.ver) VIG.ver = j.ver;
   const V0 = VIG; if (!V0) return;
   if (j.ultimaMsg && V0.msg !== null && j.ultimaMsg.Id !== V0.msg) avisar('Mensagem de ' + j.ultimaMsg.DeNome, j.ultimaMsg.Texto, 'Mensagem');
   V0.msg = j.ultimaMsg ? j.ultimaMsg.Id : (V0.msg || '');
@@ -1269,7 +1272,16 @@ async function assistenteFoto(r, guardar, fim) {
 /* ============ RASCUNHO NO SERVIDOR (v1.11.0) – continua em outro celular ============ */
 const idFoto = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const SYNC_T = {};
-function agendarSyncRasc(k) { clearTimeout(SYNC_T[k]); SYNC_T[k] = setTimeout(() => syncRasc(k), 2500); }
+const SYNC_SIG = {}, SYNC_URG = {};
+/** Assinatura do que importa para o caixa/líder e para recuperar: bicos, placa, fotos, ARLA e produtos. */
+const sigRasc = r => JSON.stringify([(r.ab || []).map(a => a.bico + ':' + (a.litros || '') + ':' + (a.valor || '')), (r.ar || []).length, (r.pr || []).map(p => p.codigo + 'x' + p.qtd), r.placa, (r.fotos || []).length, r.empresa ? 1 : 0]);
+/** v1.12.0: mudança importante (bico, placa, foto, produto) sobe em 2,5 s; texto (KM, motorista, obs.) sobe 30 s depois da última letra. */
+function agendarSyncRasc(k) {
+  const r = lerRasc(k), urg = sigRasc(r) !== SYNC_SIG[k];
+  if (SYNC_URG[k] && !urg) return; // já tem envio rápido marcado
+  clearTimeout(SYNC_T[k]); SYNC_URG[k] = urg;
+  SYNC_T[k] = setTimeout(() => { SYNC_URG[k] = false; syncRasc(k); }, urg ? 2500 : 30000);
+}
 async function syncRasc(k) {
   if (!S.user || !S.token) return;
   const r = lerRasc(k);
@@ -1281,11 +1293,11 @@ async function syncRasc(k) {
     const j = await api('salvarRascunho', { slot: k, dados, fotosNovas: novas, fotoIds: r.fotos.filter(f => f.id).map(f => f.id) });
     const atual = lerRasc(k); if (atual.idLocal !== r.idLocal) return; // comanda foi enviada/limpa nesse meio tempo
     (j.fotos || []).forEach(x => { const f = (atual.fotos || []).find(y => y.idLocal === x.idLocal); if (f) f.id = x.id; });
-    atual._srv = j.em; atual._pend = false; ls(chaveRasc(k), atual);
+    atual._srv = j.em; atual._pend = false; ls(chaveRasc(k), atual); SYNC_SIG[k] = sigRasc(r);
   } catch (e) { const atual = lerRasc(k); if (temConteudo(atual)) { atual._pend = true; ls(chaveRasc(k), atual); } }
 }
 function syncRascPendentes() { if (!S.user) return; ['c1', 'c2', 'c3', 'c4'].forEach(k => { const r = S.user && ls(chaveRasc(k)); if (r && r._pend) syncRasc(k); }); }
-async function apagarRascServ(k) { clearTimeout(SYNC_T[k]); try { await api('apagarRascunho', { slot: k }); } catch (e) { } }
+async function apagarRascServ(k) { clearTimeout(SYNC_T[k]); SYNC_URG[k] = false; delete SYNC_SIG[k]; try { await api('apagarRascunho', { slot: k }); } catch (e) { } }
 /** Ao entrar: traz do servidor as comandas em montagem (outro celular, internet caiu, saiu do app). */
 async function recuperarRascunhos() {
   let j; try { j = await api('meusRascunhos'); } catch (e) { return; }
