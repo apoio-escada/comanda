@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.12.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.13.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -292,6 +292,7 @@ async function carregarInicio() {
   ls('cmd_posto', S.posto.Codigo); salvarSessao(); ls('cmd_prod_' + S.posto.Codigo, S.produtos);
   indexarProdutos();
 }
+function estTxt(x) { return x.Estoque === '' || x.Estoque == null ? '' : ' · estoque ' + qtd(x.Estoque); }
 function indexarProdutos() { S.prodBar = {}; S.produtos.forEach(p => { p._n = norm(p.Nome + ' ' + p.Codigo); String(p.Barras || '').split(/[;,\s]+/).forEach(b => { if (b) S.prodBar[b] = p; }); }); }
 async function iniciar() {
   montarTopo();
@@ -423,7 +424,7 @@ function telaComanda(k) {
     const q = norm(busca.value);
     if (q.length < 2) { $('#cRes').innerHTML = ''; return []; }
     const l = S.produtos.filter(x => x._n.includes(q) || String(x.Barras || '').includes(busca.value.trim())).slice(0, 8);
-    $('#cRes').innerHTML = l.length ? `<div class="resultados">${l.map((x, i) => `<button data-i="${i}"><span><b>${esc(x.Nome)}</b><br><span class="suave peq">${esc(x.Codigo)}</span></span><span class="r">${precoValido(x) ? `<b>${esc(brl(x.Preco))}</b><br><span class="suave peq">${dataBR(x.PrecoEm).slice(0, 5)} ${hora(x.PrecoEm)}</span>` : '<span class="suave peq">sem preço atual</span>'}</span></button>`).join('')}</div>` : `<p class="suave peq">Não achei no cadastro. <button class="btn-link" id="cAvulso">Adicionar "${esc(busca.value.trim())}" assim mesmo</button></p>`;
+    $('#cRes').innerHTML = l.length ? `<div class="resultados">${l.map((x, i) => `<button data-i="${i}"><span><b>${esc(x.Nome)}</b><br><span class="suave peq">${esc(x.Codigo)}${estTxt(x)}</span></span><span class="r">${precoValido(x) ? `<b>${esc(brl(x.Preco))}</b><br><span class="suave peq">${dataBR(x.PrecoEm).slice(0, 5)} ${hora(x.PrecoEm)}</span>` : '<span class="suave peq">sem preço atual</span>'}</span></button>`).join('')}</div>` : `<p class="suave peq">Não achei no cadastro. <button class="btn-link" id="cAvulso">Adicionar "${esc(busca.value.trim())}" assim mesmo</button></p>`;
     $$('#cRes [data-i]').forEach(b => { b.onclick = () => { addProd(l[+b.dataset.i]); busca.value = ''; $('#cRes').innerHTML = ''; }; });
     if ($('#cAvulso')) $('#cAvulso').onclick = () => { r.pr.push({ codigo: '', nome: busca.value.trim(), barras: '', qtd: '1', vendedor: '', preco: '', precoDigitado: false }); busca.value = ''; $('#cRes').innerHTML = ''; guardar(); desenharPr(); };
     return l;
@@ -616,7 +617,7 @@ function desenharDetalhe(c, ocupada) {
     </div>
     <details class="hist"><summary>Histórico${nivel() >= 3 ? ' e cópias' : ''}</summary><ul>${(c.Historico || []).map(h => `<li>${hora(h.h)} – ${esc(h.u)}: ${esc(h.e)}${h.t ? ' – ' + esc(h.t) : ''}</li>`).join('')}</ul>
       ${nivel() >= 3 && (c.Copias || []).length ? `<p class="peq"><b>Copiado:</b> ${(c.Copias || []).map(x => `${hora(x.h)} ${esc(x.u)} ${esc(x.c)}`).join(' · ')}</p>` : ''}</details>`;
-  const id = c.Id, acao = (nome, dados, msg) => async e => ocupado(e.currentTarget || e.target.closest('button'), async () => { const j = await api(nome, { id, ...dados }); S.atual = j.comanda; if (msg) toast(msg); await telaFila(true); });
+  const id = c.Id, acao = (nome, dados, msg) => async e => ocupado(e.currentTarget || e.target.closest('button'), async () => { const j = await api(nome, { id, ...dados }); S.atual = j.comanda; if (msg) toast(msg + (j.estoque ? ' ' + j.estoque : '')); if (j.estoqueErro) setTimeout(() => toast(j.estoqueErro, 'erro'), 3300); await telaFila(true); });
   $('#dVolta').onclick = () => { document.body.classList.remove('vendo-det'); S.atual = null; desenharFila(); };
   $$('#det [data-cp]').forEach(b => { b.onclick = () => copiarTexto(b.dataset.cp, id, b.dataset.campo); });
   if ($('#dAssumir')) $('#dAssumir').onclick = e => ocupado(e.currentTarget, () => abrirComanda(id, { assumir: true, atender: true }));
@@ -963,10 +964,10 @@ async function ajClientes(q) {
 }
 async function ajProdutos(q) {
   const j = await api('produtos', { q: q || '' });
-  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Produtos</h2><div class="botoes">${nivel() >= 3 ? '<button class="btn btn-peq btn-oleo" id="prArq">📄 Subir arquivo (Excel/CSV)</button><button class="btn btn-peq" id="prImp">Importar do Troca de Óleo</button><button class="btn btn-peq" id="prNovo">+ Novo</button>' : ''}</div></div>
+  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Produtos</h2><div class="botoes">${nivel() >= 3 ? '<button class="btn btn-peq btn-oleo" id="prArq">📄 Subir arquivo (Excel/CSV)</button><button class="btn btn-peq" id="prPar">Importar do estoque único (Parciais)</button><button class="btn btn-peq" id="prImp">Importar do Troca de Óleo</button><button class="btn btn-peq" id="prNovo">+ Novo</button>' : ''}</div></div>
     <input id="prQ" type="search" placeholder="Buscar por nome, código ou código de barras" value="${esc(q || '')}">
-    <p class="suave peq">${j.total} produto(s)${j.total > 100 ? ' – mostrando 100' : ''}.</p>
-    <div class="rolar"><table class="tab"><thead><tr><th>Código</th><th>Nome</th><th>Código de barras</th><th>Grupo</th><th class="r">Preço</th><th>Atualizado</th></tr></thead><tbody>${j.lista.map((p, i) => `<tr${nivel() >= 3 ? ` data-p="${i}" class="clicavel"` : ''}><td>${esc(p.Codigo)}</td><td>${esc(p.Nome)}</td><td>${esc(p.Barras)}</td><td>${esc(p.Grupo)}</td><td class="r num">${esc(brl(p.Preco))}</td><td class="peq ${precoValido(p) ? '' : 'suave'}">${p.PrecoEm ? dataBR(p.PrecoEm).slice(0, 5) + ' ' + hora(p.PrecoEm) : ''}${p.Preco && !precoValido(p) ? ' (vencido)' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+    <p class="suave peq">${j.total} produto(s)${j.total > 100 ? ' – mostrando 100' : ''}. ${j.estoque ? `Estoque único (Parciais): relatório de ${esc(dataBR(j.estoque.relEm))} ${esc(String(j.estoque.relEm).slice(11, 16))} (${esc(j.estoque.origem === 'TROCA' ? 'enviado pelo Troca de Óleo' : 'enviado pelo Parciais')}) menos as baixas de comandas, O.S. e parciais.` : 'Estoque único: ainda sem relatório de estoque no Parciais.'}</p>
+    <div class="rolar"><table class="tab"><thead><tr><th>Código</th><th>Nome</th><th>Código de barras</th><th>Grupo</th><th class="r">Preço</th><th>Atualizado</th><th class="r">Estoque</th></tr></thead><tbody>${j.lista.map((p, i) => `<tr${nivel() >= 3 ? ` data-p="${i}" class="clicavel"` : ''}><td>${esc(p.Codigo)}</td><td>${esc(p.Nome)}</td><td>${esc(p.Barras)}</td><td>${esc(p.Grupo)}</td><td class="r num">${esc(brl(p.Preco))}</td><td class="peq ${precoValido(p) ? '' : 'suave'}">${p.PrecoEm ? dataBR(p.PrecoEm).slice(0, 5) + ' ' + hora(p.PrecoEm) : ''}${p.Preco && !precoValido(p) ? ' (vencido)' : ''}</td><td class="r num">${p.Estoque === '' || p.Estoque == null ? '<span class="suave">–</span>' : `<span style="${+p.Estoque <= 0 ? 'color:#b91c1c;font-weight:700' : ''}">${esc(qtd(p.Estoque))}</span>`}</td></tr>`).join('')}</tbody></table></div></div>`;
   let tm; $('#prQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => ajProdutos(e.target.value).then(() => { const x = $('#prQ'); x.focus(); x.setSelectionRange(x.value.length, x.value.length); }), 500); };
   const form = p => {
     const novo = !p; p = p || {};
@@ -975,6 +976,7 @@ async function ajProdutos(q) {
   };
   if ($('#prNovo')) $('#prNovo').onclick = () => form(null);
   if ($('#prArq')) $('#prArq').onclick = importarArquivoProdutos;
+  if ($('#prPar')) $('#prPar').onclick = e => ocupado(e.currentTarget, async () => { if (!await confirmar('Atualizar nome, código de barras, grupo e preço dos produtos pelo último relatório de estoque do Parciais?', 'Importar')) return; const r = await api('importarParciais'); toast(r.msg); await carregarInicio(); ajProdutos(); });
   if ($('#prImp')) $('#prImp').onclick = e => ocupado(e.currentTarget, async () => { if (!await confirmar('Copiar produtos e clientes (código, nome e placas) da planilha do Troca de Óleo? As observações daqui são mantidas.', 'Importar')) return; const r = await api('importarTroca'); toast(r.msg); await carregarInicio(); ajProdutos(); });
   $$('[data-p]').forEach(r => { r.onclick = () => form(j.lista[+r.dataset.p]); });
 }

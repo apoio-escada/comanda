@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.10.0';
+const VERSAO_SERVIDOR = '1.11.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -92,6 +92,7 @@ const ACOES = {
   registrarCaptacao: [2, registrarCaptacao_],
   acessos: [3, acessos_],
   importarProdutos: [3, importarProdutos_],
+  importarParciais: [3, importarParciais_],
   novoPosto: [5, novoPosto_],
   agentes: [2, agentes_],
   adicionarItens: [1, adicionarItens_],
@@ -598,7 +599,8 @@ function doPosto_(lista, cod) { return String(lista || '').trim() === '' || Stri
 
 /* ================= FRENTISTA ================= */
 function inicio_(u, posto) {
-  const produtos = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo)).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Preco: p.Preco, PrecoEm: p.PrecoEm }));
+  const est = estoqueUnico_(posto).sd;
+  const produtos = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo)).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Preco: p.Preco, PrecoEm: p.PrecoEm, Estoque: p.Codigo in est ? est[p.Codigo] : '' }));
   const equipe = ler_('Usuarios').filter(x => x.Ativo !== 'NAO' && x.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0).map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '', Escalas: escalasDe_(x) }));
   return { ok: true, usuario: pubUsuario_(u), posto: pubPosto_(posto), postos: postosDoUsuario_(u).map(pubPosto_), produtos, equipe, versao: VERSAO_SERVIDOR };
 }
@@ -868,7 +870,7 @@ function mudarStatus_(u, posto, id, fn) {
   });
 }
 function concluir_(u, posto, req) {
-  return mudarStatus_(u, posto, req.id, (c, ag) => {
+  return comEstoque_(u, posto, req.id, mudarStatus_(u, posto, req.id, (c, ag) => {
     if (c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA') return { erro: 'Esta comanda já está ' + c.Status.toLowerCase() + '.' };
     const cup = txt_(req.cupom, 20).replace(/\D/g, '');
     if (!cup && pubPosto_(posto).CupomObrigatorio) return { erro: 'Informe o nº do cupom para concluir.' };
@@ -876,7 +878,7 @@ function concluir_(u, posto, req) {
     if (!c.CaixaLogin) { c.CaixaLogin = u.Login; c.CaixaNome = u.Nome; c.AtendimentoEm = c.AtendimentoEm || ag; }
     c.Historico.push({ h: ag, u: u.Nome, e: 'Concluída' + (c.Cupom ? ' – cupom ' + c.Cupom : '') });
     log_(u.Login, 'CONCLUIDA', '#' + c.Numero);
-  });
+  }));
 }
 function pendente_(u, posto, req) {
   const t = txt_(req.obs, 400);
@@ -891,20 +893,20 @@ function pendente_(u, posto, req) {
   return r;
 }
 function reabrir_(u, posto, req) {
-  return mudarStatus_(u, posto, req.id, (c, ag) => {
+  return comEstoque_(u, posto, req.id, mudarStatus_(u, posto, req.id, (c, ag) => {
     if (c.Status !== 'PENDENTE' && !(c.Status === 'CONCLUIDA' && NIVEL[u.Perfil] >= 3)) return { erro: 'Só dá para retomar pendência (ou o líder reabrir uma concluída).' };
     c.Historico.push({ h: ag, u: u.Nome, e: c.Status === 'PENDENTE' ? 'Pendência retomada' : 'Reaberta' });
     c.Status = 'EM_ATENDIMENTO'; c.CaixaLogin = u.Login; c.CaixaNome = u.Nome; c.ConcluidaEm = '';
-  });
+  }));
 }
 function cancelar_(u, posto, req) {
   const t = txt_(req.motivo, 300);
   if (!t) return { erro: 'Escreva o motivo do cancelamento.' };
-  return mudarStatus_(u, posto, req.id, (c, ag) => {
+  return comEstoque_(u, posto, req.id, mudarStatus_(u, posto, req.id, (c, ag) => {
     if (c.Status === 'CANCELADA') return { erro: 'Já está cancelada.' };
     c.Status = 'CANCELADA'; c.Historico.push({ h: ag, u: u.Nome, e: 'Cancelada', t });
     log_(u.Login, 'CANCELADA', '#' + c.Numero + ' ' + t);
-  });
+  }));
 }
 function imprimir_(u, posto, req) {
   const c = acharComanda_(req.id);
@@ -1356,7 +1358,8 @@ function produtosLista_(u, posto, req) {
   const q = norm_(req.q);
   let l = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo));
   if (q) l = l.filter(p => norm_(p.Codigo + ' ' + p.Nome + ' ' + p.Barras).indexOf(q) >= 0);
-  return { ok: true, total: l.length, lista: l.slice(0, 100).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Postos: p.Postos, Preco: p.Preco, PrecoEm: p.PrecoEm })) };
+  const eu = estoqueUnico_(posto), est = eu.sd;
+  return { ok: true, total: l.length, estoque: eu.lote, lista: l.slice(0, 100).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Postos: p.Postos, Preco: p.Preco, PrecoEm: p.PrecoEm, Estoque: p.Codigo in est ? est[p.Codigo] : '' })) };
 }
 function salvarProduto_(u, posto, req) {
   const d = req.produto || {};
@@ -1512,4 +1515,74 @@ function configurarPlanilha() {
     Logger.log('Usuário admin criado. Senha inicial (troque no 1º acesso): ' + senha);
   }
   Logger.log('Planilha pronta – Comanda servidor ' + VERSAO_SERVIDOR);
+}
+
+/* ================= ESTOQUE ÚNICO (app Parciais de Venda) – servidor 1.11.0 =================
+ * O estoque do posto fica na planilha do Parciais (Config PARCIAIS_PLANILHA_ID): abas EstoqueRel (último relatório do B2Click),
+ * EstoqueLotes e EstoqueMov (baixas). Ao concluir a comanda, os produtos são baixados (origem COMANDA, ref COMANDA:<id>);
+ * reabrir/cancelar uma concluída devolve (quantidade negativa). Config ESTOQUE_BAIXA = NAO desliga a baixa.
+ * Nunca quebra a comanda: erro na baixa só vai para o Log.
+ */
+const CAB_EST_MOV = ['Id', 'Posto', 'Em', 'Dia', 'Origem', 'Ref', 'Codigo', 'Nome', 'Qtd', 'Por'];
+function postoParciais_(posto) { return String((ler_('Postos').find(x => x.Codigo === posto.Codigo) || {}).ParciaisPosto || posto.Codigo).trim(); }
+function planParciais_() { const id = config_().PARCIAIS_PLANILHA_ID; return id ? SpreadsheetApp.openById(id) : null; }
+function tabP_(ss, nome) { const sh = ss.getSheetByName(nome); if (!sh || sh.getLastRow() < 2) return []; const v = sh.getDataRange().getValues(), H = v[0].map(String); return v.slice(1).map(r => { const o = {}; H.forEach((h, i) => { o[h] = r[i] == null ? '' : String(r[i]); }); return o; }); }
+function nP_(s) { s = String(s == null ? '' : s).trim(); if (!s) return 0; return Number(s.indexOf(',') >= 0 ? s.replace(/\./g, '').replace(',', '.') : s) || 0; }
+function comEstoque_(u, posto, id, r) {
+  if (!r || !r.ok) return r;
+  try { const c = acharComanda_(id); if (c) { const m = baixaEstoque_(c, u, posto); if (m) r.estoque = m; } } catch (e) { log_(u.Login, 'ESTOQUE_ERRO', String(e.message || e).slice(0, 200)); r.estoqueErro = 'Estoque não baixado: ' + (e.message || e); }
+  return r;
+}
+/** Deixa a baixa da comanda igual ao que deve estar (concluída = produtos; outro status = zero), lançando só a diferença. */
+function baixaEstoque_(c, u, posto) {
+  const cfg = config_(); if (!cfg.PARCIAIS_PLANILHA_ID || cfg.ESTOQUE_BAIXA === 'NAO') return '';
+  const ss = planParciais_(), pp = postoParciais_(posto), ref = 'COMANDA:' + c.Id;
+  let sh = ss.getSheetByName('EstoqueMov');
+  if (!sh) { sh = ss.insertSheet('EstoqueMov'); sh.getRange('A:Z').setNumberFormat('@'); sh.getRange(1, 1, 1, CAB_EST_MOV.length).setValues([CAB_EST_MOV]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  const quer = {}, nome = {};
+  if (c.Status === 'CONCLUIDA') (c.Produtos || []).forEach(p => { if (!p.codigo) return; quer[p.codigo] = (quer[p.codigo] || 0) + (Number(p.qtd) || 0); nome[p.codigo] = p.nome; });
+  const tem = {}; let n = 0;
+  if (sh.getLastRow() > 1) sh.getRange(2, 6, sh.getLastRow() - 1, 1).createTextFinder(ref).matchEntireCell(true).findAll().forEach(cel => {
+    const r = sh.getRange(cel.getRow(), 1, 1, CAB_EST_MOV.length).getValues()[0]; tem[String(r[6])] = (tem[String(r[6])] || 0) + nP_(r[8]); nome[String(r[6])] = nome[String(r[6])] || String(r[7]); n++; });
+  const ag = agora_().replace('T', ' '), dia = String(c.ConcluidaEm || agora_()).slice(0, 10), novas = [];
+  Object.keys(Object.assign({}, quer, tem)).forEach(cod => { const d = Math.round(((quer[cod] || 0) - (tem[cod] || 0)) * 1000) / 1000; if (Math.abs(d) < 0.0005) return;
+    novas.push([ref + '|' + cod + '|' + (n + novas.length + 1), pp, ag, dia, 'COMANDA', ref, cod, String(nome[cod] || '').slice(0, 120), String(d), u.Nome || u.Login]); });
+  if (novas.length) { sh.getRange(sh.getLastRow() + 1, 1, novas.length, CAB_EST_MOV.length).setNumberFormat('@').setValues(novas); CacheService.getScriptCache().remove('EST_' + pp); }
+  return novas.length ? (c.Status === 'CONCLUIDA' ? 'Estoque baixado (' + novas.length + ' produto(s)).' : 'Estoque devolvido (' + novas.length + ' produto(s)).') : '';
+}
+/** Saldo do estoque único (relatório − baixas depois dele), guardado 2 min em cache. */
+function estoqueUnico_(posto) {
+  const vazio = { sd: {}, lote: null };
+  try {
+    if (!config_().PARCIAIS_PLANILHA_ID) return vazio;
+    const pp = postoParciais_(posto), cache = CacheService.getScriptCache(), k = 'EST_' + pp, c = cache.get(k);
+    if (c) return JSON.parse(c);
+    const ss = planParciais_(), lotes = tabP_(ss, 'EstoqueLotes').filter(l => l.Posto === pp).sort((a, b) => a.RelEm < b.RelEm ? -1 : 1), lote = lotes[lotes.length - 1];
+    if (!lote) { cache.put(k, JSON.stringify(vazio), 120); return vazio; }
+    const bx = {}; tabP_(ss, 'EstoqueMov').forEach(m => { if (m.Posto === pp && String(m.Em).replace('T', ' ') > lote.RelEm) bx[m.Codigo] = (bx[m.Codigo] || 0) + nP_(m.Qtd); });
+    const sd = {}; tabP_(ss, 'EstoqueRel').forEach(r => { if (r.Posto === pp) sd[r.Codigo] = Math.round((nP_(r.Qtd) - (bx[r.Codigo] || 0)) * 1000) / 1000; });
+    const o = { sd, lote: { relEm: lote.RelEm, origem: lote.Origem } }, txt = JSON.stringify(o);
+    if (txt.length < 95000) cache.put(k, txt, 120);
+    return o;
+  } catch (e) { log_('', 'ESTOQUE_LER_ERRO', String(e.message || e).slice(0, 200)); return vazio; }
+}
+/** Ajustes › Produtos › "Importar do estoque único (Parciais)": cadastro (nome, barras, grupo, preço do relatório) igual ao do Parciais. */
+function importarParciais_(u, posto) {
+  if (!config_().PARCIAIS_PLANILHA_ID) return { erro: 'Ligue a planilha do Parciais primeiro (Ajustes › Usuários › Base de colaboradores).' };
+  const ss = planParciais_(), pp = postoParciais_(posto), rel = tabP_(ss, 'EstoqueRel').filter(r => r.Posto === pp);
+  if (!rel.length) return { erro: 'O Parciais ainda não tem relatório de estoque deste posto (Parciais › Relatórios › Estoque).' };
+  return comTrava_(() => {
+    const todos = ler_('Produtos'), por = {}, novos = []; todos.forEach(p => { por[p.Codigo] = p; }); let n = 0;
+    rel.forEach(r => { const p = por[r.Codigo] || { Codigo: r.Codigo, Postos: '' }, em = String(r.RelEm).replace(' ', 'T');
+      const preco = r.Preco !== '' ? numTxt_(r.Preco) : p.Preco, novoPreco = r.Preco !== '' && (!p.PrecoEm || p.PrecoEm < em) && preco !== p.Preco;
+      if (p._l && p.Nome === (r.Nome || p.Nome) && p.Barras === (r.Barras || p.Barras) && p.Grupo === (r.Grupo || p.Grupo) && !novoPreco) return;
+      p.Nome = r.Nome || p.Nome; p.Barras = r.Barras || p.Barras || ''; p.Grupo = r.Grupo || p.Grupo || ''; if (novoPreco) { p.Preco = preco; p.PrecoEm = em; }
+      if (!p._l) { novos.push(p); por[r.Codigo] = p; } n++; });
+    const sh = aba_('Produtos'), cab = cab_(sh), linha = o => cab.map(c => c && o[c] != null ? String(o[c]) : '');
+    if (todos.length) sh.getRange(todos[0]._l, 1, todos.length, cab.length).setNumberFormat('@').setValues(todos.map(linha));
+    if (novos.length) anexarLinhas_('Produtos', novos); else inval_('Produtos');
+    CacheService.getScriptCache().remove('EST_' + pp);
+    log_(u.Login, 'IMPORTOU_PARCIAIS', n + ' produtos');
+    return { ok: true, msg: n + ' produto(s) atualizados pelo estoque único do Parciais (' + rel.length + ' no relatório).' };
+  });
 }
