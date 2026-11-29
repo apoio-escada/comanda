@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.11.0';
+const VERSAO_SERVIDOR = '1.11.1';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -1523,7 +1523,7 @@ function configurarPlanilha() {
  * reabrir/cancelar uma concluída devolve (quantidade negativa). Config ESTOQUE_BAIXA = NAO desliga a baixa.
  * Nunca quebra a comanda: erro na baixa só vai para o Log.
  */
-const CAB_EST_MOV = ['Id', 'Posto', 'Em', 'Dia', 'Origem', 'Ref', 'Codigo', 'Nome', 'Qtd', 'Por'];
+const CAB_EST_MOV = ['Id', 'Posto', 'Em', 'Dia', 'Origem', 'Ref', 'Codigo', 'Nome', 'Qtd', 'Por', 'Vendedor', 'Doc'];
 function postoParciais_(posto) { return String((ler_('Postos').find(x => x.Codigo === posto.Codigo) || {}).ParciaisPosto || posto.Codigo).trim(); }
 function planParciais_() { const id = config_().PARCIAIS_PLANILHA_ID; return id ? SpreadsheetApp.openById(id) : null; }
 function tabP_(ss, nome) { const sh = ss.getSheetByName(nome); if (!sh || sh.getLastRow() < 2) return []; const v = sh.getDataRange().getValues(), H = v[0].map(String); return v.slice(1).map(r => { const o = {}; H.forEach((h, i) => { o[h] = r[i] == null ? '' : String(r[i]); }); return o; }); }
@@ -1539,14 +1539,17 @@ function baixaEstoque_(c, u, posto) {
   const ss = planParciais_(), pp = postoParciais_(posto), ref = 'COMANDA:' + c.Id;
   let sh = ss.getSheetByName('EstoqueMov');
   if (!sh) { sh = ss.insertSheet('EstoqueMov'); sh.getRange('A:Z').setNumberFormat('@'); sh.getRange(1, 1, 1, CAB_EST_MOV.length).setValues([CAB_EST_MOV]).setFontWeight('bold'); sh.setFrozenRows(1); }
-  const quer = {}, nome = {};
-  if (c.Status === 'CONCLUIDA') (c.Produtos || []).forEach(p => { if (!p.codigo) return; quer[p.codigo] = (quer[p.codigo] || 0) + (Number(p.qtd) || 0); nome[p.codigo] = p.nome; });
+  if (sh.getLastColumn() < CAB_EST_MOV.length) sh.getRange(1, 1, 1, CAB_EST_MOV.length).setValues([CAB_EST_MOV]).setFontWeight('bold');
+  // chave = produto + vendedor (o Parciais confere com o relatório de vendas por vendedor)
+  const quer = {}, nome = {}, K = (cod, vd) => cod + '\u0001' + (vd || '');
+  if (c.Status === 'CONCLUIDA') (c.Produtos || []).forEach(p => { if (!p.codigo) return; const k = K(p.codigo, p.vendedor); quer[k] = (quer[k] || 0) + (Number(p.qtd) || 0); nome[k] = p.nome; });
   const tem = {}; let n = 0;
   if (sh.getLastRow() > 1) sh.getRange(2, 6, sh.getLastRow() - 1, 1).createTextFinder(ref).matchEntireCell(true).findAll().forEach(cel => {
-    const r = sh.getRange(cel.getRow(), 1, 1, CAB_EST_MOV.length).getValues()[0]; tem[String(r[6])] = (tem[String(r[6])] || 0) + nP_(r[8]); nome[String(r[6])] = nome[String(r[6])] || String(r[7]); n++; });
-  const ag = agora_().replace('T', ' '), dia = String(c.ConcluidaEm || agora_()).slice(0, 10), novas = [];
-  Object.keys(Object.assign({}, quer, tem)).forEach(cod => { const d = Math.round(((quer[cod] || 0) - (tem[cod] || 0)) * 1000) / 1000; if (Math.abs(d) < 0.0005) return;
-    novas.push([ref + '|' + cod + '|' + (n + novas.length + 1), pp, ag, dia, 'COMANDA', ref, cod, String(nome[cod] || '').slice(0, 120), String(d), u.Nome || u.Login]); });
+    const r = sh.getRange(cel.getRow(), 1, 1, CAB_EST_MOV.length).getValues()[0]; n++; if (String(r[4]) !== 'COMANDA') return;
+    const k = K(String(r[6]), String(r[10] || '')); tem[k] = (tem[k] || 0) + nP_(r[8]); nome[k] = nome[k] || String(r[7]); });
+  const ag = agora_().replace('T', ' '), dia = String(c.ConcluidaEm || agora_()).slice(0, 10), novas = [], doc = 'Comanda #' + c.Numero + ' ' + String(c.CriadoEm || dia).slice(8, 10) + '/' + String(c.CriadoEm || dia).slice(5, 7);
+  Object.keys(Object.assign({}, quer, tem)).forEach(k => { const d = Math.round(((quer[k] || 0) - (tem[k] || 0)) * 1000) / 1000; if (Math.abs(d) < 0.0005) return; const [cod, vd] = k.split('\u0001');
+    novas.push([ref + '|' + cod + '|' + vd + '|' + (n + novas.length + 1), pp, ag, dia, 'COMANDA', ref, cod, String(nome[k] || '').slice(0, 120), String(d), u.Nome || u.Login, vd, doc]); });
   if (novas.length) { sh.getRange(sh.getLastRow() + 1, 1, novas.length, CAB_EST_MOV.length).setNumberFormat('@').setValues(novas); CacheService.getScriptCache().remove('EST_' + pp); }
   return novas.length ? (c.Status === 'CONCLUIDA' ? 'Estoque baixado (' + novas.length + ' produto(s)).' : 'Estoque devolvido (' + novas.length + ' produto(s)).') : '';
 }
