@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.11.2';
+const VERSAO_SERVIDOR = '1.11.3';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -94,6 +94,7 @@ const ACOES = {
   importarProdutos: [3, importarProdutos_],
   importarParciais: [3, importarParciais_],
   importarClientes: [3, importarClientes_],
+  estoqueSaldo: [1, (u, posto) => ({ ok: true, ...estoqueUnico_(posto) })],
   novoPosto: [5, novoPosto_],
   agentes: [2, agentes_],
   adicionarItens: [1, adicionarItens_],
@@ -600,8 +601,7 @@ function doPosto_(lista, cod) { return String(lista || '').trim() === '' || Stri
 
 /* ================= FRENTISTA ================= */
 function inicio_(u, posto) {
-  const est = estoqueUnico_(posto).sd;
-  const produtos = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo)).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Preco: p.Preco, PrecoEm: p.PrecoEm, Estoque: p.Codigo in est ? est[p.Codigo] : '' }));
+  const produtos = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo)).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Preco: p.Preco, PrecoEm: p.PrecoEm }));
   const equipe = ler_('Usuarios').filter(x => x.Ativo !== 'NAO' && x.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0).map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '', Escalas: escalasDe_(x) }));
   return { ok: true, usuario: pubUsuario_(u), posto: pubPosto_(posto), postos: postosDoUsuario_(u).map(pubPosto_), produtos, equipe, versao: VERSAO_SERVIDOR };
 }
@@ -1551,7 +1551,8 @@ function baixaEstoque_(c, u, posto) {
   const ag = agora_().replace('T', ' '), dia = String(c.ConcluidaEm || agora_()).slice(0, 10), novas = [], doc = 'Comanda #' + c.Numero + ' ' + String(c.CriadoEm || dia).slice(8, 10) + '/' + String(c.CriadoEm || dia).slice(5, 7);
   Object.keys(Object.assign({}, quer, tem)).forEach(k => { const d = Math.round(((quer[k] || 0) - (tem[k] || 0)) * 1000) / 1000; if (Math.abs(d) < 0.0005) return; const [cod, vd] = k.split('\u0001');
     novas.push([ref + '|' + cod + '|' + vd + '|' + (n + novas.length + 1), pp, ag, dia, 'COMANDA', ref, cod, String(nome[k] || '').slice(0, 120), String(d), u.Nome || u.Login, vd, doc]); });
-  if (novas.length) { sh.getRange(sh.getLastRow() + 1, 1, novas.length, CAB_EST_MOV.length).setNumberFormat('@').setValues(novas); CacheService.getScriptCache().remove('EST_' + pp); }
+  if (novas.length) { sh.getRange(sh.getLastRow() + 1, 1, novas.length, CAB_EST_MOV.length).setNumberFormat('@').setValues(novas);
+    try { const cc = CacheService.getScriptCache(), j = JSON.parse(cc.get('EST_' + pp) || 'null'); if (j && j.lote) { novas.forEach(r => { if (r[6] in j.sd) j.sd[r[6]] = Math.round((j.sd[r[6]] - Number(r[8])) * 1000) / 1000; }); cc.put('EST_' + pp, JSON.stringify(j), 600); } } catch (e) { } }
   return novas.length ? (c.Status === 'CONCLUIDA' ? 'Estoque baixado (' + novas.length + ' produto(s)).' : 'Estoque devolvido (' + novas.length + ' produto(s)).') : '';
 }
 /** Saldo do estoque único (relatório − baixas depois dele), guardado 2 min em cache. */
@@ -1561,12 +1562,12 @@ function estoqueUnico_(posto) {
     if (!config_().PARCIAIS_PLANILHA_ID) return vazio;
     const pp = postoParciais_(posto), cache = CacheService.getScriptCache(), k = 'EST_' + pp, c = cache.get(k);
     if (c) return JSON.parse(c);
-    const ss = planParciais_(), lotes = tabP_(ss, 'EstoqueLotes').filter(l => l.Posto === pp).sort((a, b) => a.RelEm < b.RelEm ? -1 : 1), lote = lotes[lotes.length - 1];
-    if (!lote) { cache.put(k, JSON.stringify(vazio), 120); return vazio; }
+    const ss = planParciais_(), lotes = tabP_(ss, 'EstoqueLotes').filter(l => l.Posto === pp && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(l.RelEm)).sort((a, b) => a.RelEm < b.RelEm ? -1 : 1), lote = lotes[lotes.length - 1];
+    if (!lote) { cache.put(k, JSON.stringify(vazio), 600); return vazio; }
     const bx = {}; tabP_(ss, 'EstoqueMov').forEach(m => { if (m.Posto === pp && String(m.Em).replace('T', ' ') > lote.RelEm) bx[m.Codigo] = (bx[m.Codigo] || 0) + nP_(m.Qtd); });
     const sd = {}; tabP_(ss, 'EstoqueRel').forEach(r => { if (r.Posto === pp) sd[r.Codigo] = Math.round((nP_(r.Qtd) - (bx[r.Codigo] || 0)) * 1000) / 1000; });
     const o = { sd, lote: { relEm: lote.RelEm, origem: lote.Origem } }, txt = JSON.stringify(o);
-    if (txt.length < 95000) cache.put(k, txt, 120);
+    if (txt.length < 95000) cache.put(k, txt, 600);
     return o;
   } catch (e) { log_('', 'ESTOQUE_LER_ERRO', String(e.message || e).slice(0, 200)); return vazio; }
 }

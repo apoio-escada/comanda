@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.13.1'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.13.2'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -288,11 +288,15 @@ function telaTrocarSenha(obrig) {
 }
 async function carregarInicio() {
   const j = await api('inicio');
-  S.user = j.usuario; S.posto = j.posto; S.postos = j.postos; S.produtos = j.produtos || []; S.equipe = j.equipe || [];
+  S.user = j.usuario; S.posto = j.posto; S.postos = j.postos; S.produtos = j.produtos || []; S.equipe = j.equipe || []; setTimeout(carregarEstoque, 1500);
   ls('cmd_posto', S.posto.Codigo); salvarSessao(); ls('cmd_prod_' + S.posto.Codigo, S.produtos);
   indexarProdutos();
 }
 function estTxt(x) { return x.Estoque === '' || x.Estoque == null ? '' : ' · estoque ' + qtd(x.Estoque); }
+/** Saldo do estoque único vem depois, sem atrasar a abertura do app. */
+let estCarregando = false;
+async function carregarEstoque() { if (estCarregando || !S.produtos || !S.produtos.length) return; estCarregando = true;
+  try { const j = await api('estoqueSaldo'); if (j && j.sd) { S.produtos.forEach(p => { p.Estoque = p.Codigo in j.sd ? j.sd[p.Codigo] : ''; }); } } catch (e) { } finally { estCarregando = false; } }
 function indexarProdutos() { S.prodBar = {}; S.produtos.forEach(p => { p._n = norm(p.Nome + ' ' + p.Codigo); String(p.Barras || '').split(/[;,\s]+/).forEach(b => { if (b) S.prodBar[b] = p; }); }); }
 async function iniciar() {
   montarTopo();
