@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.11.3';
+const VERSAO_SERVIDOR = '1.11.4';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -1527,7 +1527,9 @@ function configurarPlanilha() {
 const CAB_EST_MOV = ['Id', 'Posto', 'Em', 'Dia', 'Origem', 'Ref', 'Codigo', 'Nome', 'Qtd', 'Por', 'Vendedor', 'Doc'];
 function postoParciais_(posto) { return String((ler_('Postos').find(x => x.Codigo === posto.Codigo) || {}).ParciaisPosto || posto.Codigo).trim(); }
 function planParciais_() { const id = config_().PARCIAIS_PLANILHA_ID; return id ? SpreadsheetApp.openById(id) : null; }
-function tabP_(ss, nome) { const sh = ss.getSheetByName(nome); if (!sh || sh.getLastRow() < 2) return []; const v = sh.getDataRange().getValues(), H = v[0].map(String); return v.slice(1).map(r => { const o = {}; H.forEach((h, i) => { o[h] = r[i] == null ? '' : String(r[i]); }); return o; }); }
+function tabP_(ss, nome) { const sh = ss.getSheetByName(nome); if (!sh || sh.getLastRow() < 2) return []; const v = sh.getDataRange().getValues(), H = v[0].map(String);
+  const cel = x => { if (x == null) return ''; if (x instanceof Date) { const t = Utilities.formatDate(x, 'America/Recife', 'yyyy-MM-dd HH:mm:ss'); return t.slice(11) === '00:00:00' ? t.slice(0, 10) : t; } return String(x); };
+  return v.slice(1).map(r => { const o = {}; H.forEach((h, i) => { o[h] = cel(r[i]); }); return o; }); }
 function nP_(s) { s = String(s == null ? '' : s).trim(); if (!s) return 0; return Number(s.indexOf(',') >= 0 ? s.replace(/\./g, '').replace(',', '.') : s) || 0; }
 function comEstoque_(u, posto, id, r) {
   if (!r || !r.ok) return r;
