@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.10.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.10.1'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -321,10 +321,9 @@ function telaComanda(k) {
   ls('cmd_tela_' + S.user.Login, k);
   const r = lerRasc(k);
   const guardar = () => { ls(chaveRasc(k), r); marcarRascunhos(); };
-  const modoP = (S.posto || {}).ModoComanda || 'AMBOS', modo = modoP === 'AMBOS' ? (ls('cmd_modo_comanda') || 'MANUAL') : modoP, nEsp = lerEspera().length;
+  const modoP = (S.posto || {}).ModoComanda || 'AMBOS', nEsp = lerEspera().length;
   V(`<div class="cab"><h1>Comanda ${k.slice(1)}</h1><div class="botoes" style="margin:0">${nEsp ? `<button class="btn btn-peq" id="cEsp">⏸ Em espera (${nEsp})</button>` : ''}<button class="btn btn-peq" id="cLimpar">Limpar</button></div></div>
-    ${modoP === 'AMBOS' ? `<div class="abas modo"><button data-modo="FOTO" class="${modo === 'FOTO' ? 'ativo' : ''}">📷 Via foto</button><button data-modo="MANUAL" class="${modo === 'MANUAL' ? 'ativo' : ''}">✍️ Manual</button></div>` : ''}
-    ${modo === 'FOTO' ? '<button class="btn btn-oleo largo grande" id="cAssist">📷 Preencher por foto (passo a passo)</button>' : ''}
+    ${modoP !== 'MANUAL' ? `<button class="btn btn-oleo largo grande" id="cAssist">📷 Preencher por foto (placa, bomba e produtos)</button><p class="suave peq" style="text-align:center;margin:.3rem 0 .6rem">${modoP === 'FOTO' ? 'Use as fotos; confira os dados abaixo antes de enviar.' : 'ou preencha digitando abaixo ✍️'}</p>` : ''}
     <div class="bloco"><div class="campos">
       <div class="campo"><label for="cPlaca">Placa</label><input id="cPlaca" class="placa-in" autocapitalize="characters" maxlength="8" value="${esc(fmtPlaca(r.placa))}" placeholder="ABC1D23"></div>
       <div class="campo"><label for="cKm">KM</label><input id="cKm" inputmode="numeric" value="${esc(r.km)}"></div>
@@ -779,7 +778,7 @@ function ajPosto() {
     <div class="campo"><label for="aSom">Som padrão dos avisos</label>${sel('aSom', [['AMBOS', 'Bipe + fala "comanda"'], ['BIPE', 'Só bipe'], ['FALA', 'Só fala'], ['NAO', 'Sem som']], p.SomAviso)}</div>
     <div class="campo"><label for="aRas">Comandas em montagem por frentista</label>${sel('aRas', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], p.MaxRascunhos)}</div>
     <div class="campo"><label for="aPv">Preço do produto vale por (horas)</label><input id="aPv" inputmode="numeric" value="${esc(p.PrecoValidadeHoras)}"></div>
-    <div class="campo"><label for="aModoC">Como o frentista preenche</label>${sel('aModoC', [['AMBOS', 'Ele escolhe (foto ou manual)'], ['FOTO', 'Sempre via foto'], ['MANUAL', 'Sempre manual']], p.ModoComanda)}</div>
+    <div class="campo"><label for="aModoC">Como o frentista preenche</label>${sel('aModoC', [['AMBOS', 'Foto ou digitando (os dois na tela)'], ['FOTO', 'Sempre via foto'], ['MANUAL', 'Sempre manual']], p.ModoComanda)}</div>
     <div class="campo"><label for="aLc">Líder e gerente fazem comanda</label>${sel('aLc', [['SIM', 'Sim (abastecem com cartão do frentista)'], ['NAO', 'Não']], p.LiderComanda === false ? 'NAO' : 'SIM')}</div>
     <div class="campo"><label for="aCup">Nº do cupom ao concluir</label>${sel('aCup', [['NAO', 'Opcional'], ['SIM', 'Obrigatório']], p.CupomObrigatorio ? 'SIM' : 'NAO')}</div>
     <div class="campo"><label for="aTol">Tolerância da escala (min)</label><input id="aTol" inputmode="numeric" value="${esc(p.ToleranciaEscalaMin)}"></div>
@@ -1360,7 +1359,9 @@ async function meusDaCasa() {
 }
 
 /* ============ INÍCIO ============ */
-window.addEventListener('focus', () => { if (!S.user || document.querySelector('.modal-fundo')) return; if (S.tela === 'fila') telaFila(true).catch(() => {}); });
+/* Voltar para a aba: só atualiza a lista em silêncio (não reabre a comanda nem mostra "Abrindo…"), no máximo a cada 30 s. */
+let ULT_FOCO = 0;
+window.addEventListener('focus', () => { if (!S.user || document.querySelector('.modal-fundo')) return; if (S.tela !== 'fila' || Date.now() - ULT_FOCO < 30000) return; ULT_FOCO = Date.now(); telaFila(true, true).catch(() => {}); });
 function iniciarApp() {
   const s = ls('cmd_sessao');
   if (s && s.token) { Object.assign(S, s); iniciar(); } else telaLogin();
