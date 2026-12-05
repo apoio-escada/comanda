@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.11.4';
+const VERSAO_SERVIDOR = '1.12.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -53,6 +53,7 @@ function rotear_(req) {
     if (a === 'agenteProximo') return agenteProximo_(req);
     if (a === 'agenteConcluir') return agenteConcluir_(req);
     if (a === 'imprimirExterno') return imprimirExterno_(req);
+    if (a === 'agentesExterno') return agentesExterno_(req);
     if (a === 'pedirCodigo') return pedirCodigo_(req);
     if (a === 'redefinirComCodigo') return redefinirComCodigo_(req);
     const u = sessao_(req.token);
@@ -1021,7 +1022,15 @@ function imprimirExterno_(req) {
   const x = enfileirar_(txt_(req.posto, 20), req.app || 'APP', req.titulo || 'Documento', req.html, req.formato, req.alturaMm, req.agente, req.impressora, req.usuario || req.app);
   return { ok: true, id: x.Id, agentesOnline: agentesOnline_(x.Posto).filter(a => a.online).length };
 }
-function alturaMm_(c) { return 70 + 6 * ((c.Abastecimentos || []).length + (c.Arla || []).length + 2 * (c.Produtos || []).length) + (c.Obs ? 14 : 0); }
+/** v1.12.0: para outros apps (Banho): lista os agentes do posto (nome, computador, impressoras, ligado). */
+function agentesExterno_(req) {
+  if (!req.appChave || req.appChave !== config_().APP_CHAVE) return { erro: 'Chave do app inválida.' };
+  const ag = agora_();
+  const postos = ler_('Postos').map(p => ({ codigo: p.Codigo, nome: p.Nome || p.Codigo }));
+  const l = ler_('Agentes').filter(a => !req.posto || a.Posto === String(req.posto)).map(a => ({ nome: a.Nome, posto: a.Posto, computador: a.Computador || '', impressoras: jp_(a.Impressoras, []), padrao: a.Padrao || '', versao: a.Versao || '', online: minEntre_(a.UltimoSinal, ag) <= 2 }));
+  return { ok: true, agentes: l, postos };
+}
+function alturaMm_(c) { return 70 + 6 * ((c.Abastecimentos || []).length + (c.Arla || []).length) + 13 * (c.Produtos || []).length + (c.Obs ? 14 : 0); }
 
 /* ================= MENSAGENS ================= */
 /**
@@ -1426,12 +1435,15 @@ function htmlComanda_(c, posto, cli, formato) {
   const P = pubPosto_(posto);
   formato = formato === 'COMPLETA' || formato === 'RESUMIDA' ? formato : P.ImpressaoFormato;
   const ab = c.Abastecimentos || [], ar = c.Arla || [], pr = c.Produtos || [];
-  const css = '@page{size:80mm auto;margin:0}*{box-sizing:border-box}html,body{margin:0}body{width:80mm;padding:3mm 4mm 6mm;font:12px/1.35 Arial,Helvetica,sans-serif;color:#000}h1{font-size:15px;margin:0;text-align:center}.c{text-align:center}.r{text-align:right}p{margin:2px 0}hr{border:0;border-top:1px dashed #000;margin:5px 0}table{width:100%;border-collapse:collapse}td,th{vertical-align:top;padding:1px 0;text-align:left}th{font-size:10px;border-bottom:1px solid #000}.g{font-size:18px;font-weight:bold}.peq{font-size:10px}.cx{border:1px solid #000;padding:3px 4px;margin:4px 0}svg{display:block;margin:2px auto}.bico{font-size:16px;font-weight:bold}';
+  const css = '@page{size:80mm auto;margin:0}*{box-sizing:border-box}html,body{margin:0}body{width:80mm;padding:3mm 4mm 6mm;font:12px/1.35 Arial,Helvetica,sans-serif;color:#000}h1{font-size:15px;margin:0;text-align:center}.c{text-align:center}.r{text-align:right}p{margin:2px 0}hr{border:0;border-top:1px dashed #000;margin:5px 0}table{width:100%;border-collapse:collapse}td,th{vertical-align:top;padding:1px 0;text-align:left}th{font-size:10px;border-bottom:1px solid #000}.g{font-size:18px;font-weight:bold}.peq{font-size:10px}.cx{border:1px solid #000;padding:3px 4px;margin:4px 0}svg{display:block;margin:2px auto}.bico{font-size:16px;font-weight:bold}td.bar{padding:0 0 3px;border-bottom:1px dotted #000}table.pr td{padding-top:2px}';
   const lin = (r, v) => v ? `<p><b>${r}:</b> ${escH_(v)}</p>` : '';
   const quando = c.CriadoEm.slice(8, 10) + '/' + c.CriadoEm.slice(5, 7) + ' ' + c.CriadoEm.slice(11, 16);
-  const abHtml = ab.length ? `<table><tr><th>BICO</th><th>COMBUSTÍVEL</th><th class="r">LITROS</th>${formato === 'COMPLETA' ? '<th class="r">VALOR</th>' : ''}</tr>${ab.map(a => `<tr><td class="bico">${escH_(a.bico)}</td><td>${escH_(a.produto)}</td><td class="r bico">${escH_(qtdTxt_(a.litros))}</td>${formato === 'COMPLETA' ? `<td class="r">${escH_(brl_(a.valor))}</td>` : ''}</tr>`).join('')}</table>` : '';
+  // v1.12.0: cada linha com o código do vendedor (login) do item
+  const vend = x => escH_(x.vendedor || c.Frentista || '');
+  const abHtml = ab.length ? `<table><tr><th>BICO</th><th>COMBUSTÍVEL</th><th class="r">LITROS</th>${formato === 'COMPLETA' ? '<th class="r">VALOR</th>' : ''}<th class="r">VEND</th></tr>${ab.map(a => `<tr><td class="bico">${escH_(a.bico)}</td><td>${escH_(a.produto)}</td><td class="r bico">${escH_(qtdTxt_(a.litros))}</td>${formato === 'COMPLETA' ? `<td class="r">${escH_(brl_(a.valor))}</td>` : ''}<td class="r">${vend(a)}</td></tr>`).join('')}</table>` : '';
   const arHtml = ar.length ? `<table><tr><th>ARLA</th><th class="r">QTD</th>${formato === 'COMPLETA' ? '<th class="r">VALOR</th>' : ''}</tr>${ar.map(a => `<tr><td class="bico">${a.tipo === 'BICO' ? 'Bico ' + escH_(a.bico) : a.tipo === 'BALDE' ? 'Balde' : 'Granel'}</td><td class="r bico">${escH_(qtdTxt_(a.qtd))} ${a.tipo === 'BALDE' ? 'un' : 'L'}</td>${formato === 'COMPLETA' ? `<td class="r">${escH_(brl_(a.valor))}</td>` : ''}</tr>`).join('')}</table>` : '';
-  const prHtml = pr.map(p => { const b = codBip_(p); return `<p>${escH_(qtdTxt_(p.qtd))} × ${escH_(p.nome)}${formato === 'COMPLETA' ? `<br><span class="peq">cód. ${escH_(p.codigo)}${p.preco ? ' · ' + escH_(brl_(p.preco)) : ''} · venda: ${escH_(p.vendedorNome || p.vendedor)}</span>` : ''}</p>${b ? svgBarras(b, { larg: 46, un: 'mm', alt: 24 }) : ''}`; }).join('');
+  // v1.12.0: QTD · produto · VEND (código do vendedor) e o código de barras já com a quantidade (2*789…), menor
+  const prHtml = pr.length ? `<table class="pr"><tr><th>QTD</th><th>PRODUTO</th><th class="r">VEND</th></tr>${pr.map(p => { const b = codBip_(p); return `<tr><td class="bico">${escH_(qtdTxt_(p.qtd))}</td><td>${escH_(p.nome)}${formato === 'COMPLETA' ? `<br><span class="peq">cód. ${escH_(p.codigo)}${p.preco ? ' · ' + escH_(brl_(p.preco)) : ''}</span>` : ''}</td><td class="r">${vend(p)}</td></tr>${b ? `<tr><td colspan="3" class="bar">${svgBarrasPeq_(b)}</td></tr>` : ''}`; }).join('')}</table>` : '';
   let h;
   if (formato === 'RESUMIDA') {
     h = `<p class="c"><b>#${escH_(String(c.Numero).padStart(3, '0'))}</b> · ${escH_(quando)}</p>` + abHtml + arHtml
@@ -1444,7 +1456,7 @@ function htmlComanda_(c, posto, cli, formato) {
     h += '<hr>' + lin('EMPRESA', c.Empresa) + (c.Placa ? `<p><b>PLACA:</b> <span style="font-size:15px;font-weight:bold">${escH_(fmtPlaca_(c.Placa))}</span></p>` : '') + lin('KM', c.Km) + lin('MOTORISTA', c.Motorista);
     if (abHtml) h += '<hr>' + abHtml;
     if (arHtml) h += '<hr>' + arHtml;
-    if (pr.length) h += '<hr><p><b>PRODUTO(S):</b></p>' + prHtml;
+    if (pr.length) h += '<hr>' + prHtml;
     if (c.Obs || (c.ObsExtras || []).length) h += `<hr><p><b>OBS:</b> ${escH_(c.Obs)}</p>${(c.ObsExtras || []).map(o => `<p class="peq">+ ${escH_(o.h.slice(11, 16))} ${escH_(o.t)}</p>`).join('')}`;
     if (cli && cli.ObsImprimir) h += `<div class="cx"><b>CLIENTE ${escH_(cli.Nome)}</b><br>${escH_(cli.ObsImprimir)}</div>`;
     h += `<hr><p><b>FRENTISTA:</b> ${escH_(c.Frentista)} – ${escH_(c.FrentistaNome)}</p>`;
@@ -1480,15 +1492,36 @@ function modulosBarras(v) {
     return { m: m + '101', tipo: 'EAN-8' };
   }
   if (!v || /[^\x20-\x7e]/.test(v)) return null;
-  // Code 128: só números com tamanho par usa o conjunto C (mais curto); senão, conjunto B
-  let vals;
-  if (/^\d+$/.test(v) && v.length % 2 === 0) { vals = [105]; for (let i = 0; i < v.length; i += 2) vals.push(+v.substr(i, 2)); }
-  else { vals = [104]; for (const ch of v) vals.push(ch.charCodeAt(0) - 32); }
+  // Code 128 (v1.12.0): conjunto B para letras/símbolos e C para cada trecho de 4+ números (ex.: 2*789… fica bem mais curto)
+  const vals = vals128_(v);
   let soma = vals[0]; for (let i = 1; i < vals.length; i++) soma += vals[i] * i;
   vals.push(soma % 103, 106);
   let m = '';
   vals.forEach(x => { [...C128[x]].forEach((w, k) => { m += (k % 2 ? '0' : '1').repeat(+w); }); });
   return { m, tipo: 'Code 128' };
+}
+function vals128_(v) {
+  const out = []; let i = 0, set = '';
+  const digs = k => { let n = 0; while (k + n < v.length && /\d/.test(v[k + n])) n++; return n; };
+  while (i < v.length) {
+    let n = digs(i);
+    if (n >= 4 || (n >= 2 && n % 2 === 0 && i + n === v.length && set === 'C')) {
+      if (n % 2) { if (set !== 'B') { out.push(set ? 100 : 104); set = 'B'; } out.push(v.charCodeAt(i) - 32); i++; n--; }
+      if (set !== 'C') { out.push(set ? 99 : 105); set = 'C'; }
+      for (let j = 0; j < n; j += 2) out.push(+v.substr(i + j, 2));
+      i += n;
+    } else {
+      if (set !== 'B') { out.push(set ? 100 : 104); set = 'B'; }
+      out.push(v.charCodeAt(i) - 32); i++;
+    }
+  }
+  return out;
+}
+/** v1.12.0: código de barras de produto para a térmica: barra de 0,25 mm (2 pontos), 7 mm de altura, número embaixo. */
+function svgBarrasPeq_(v) {
+  const r = modulosBarras(v); if (!r) return '';
+  const largMm = Math.min(66, (r.m.length + 20) * 0.25);
+  return svgBarras(v, { larg: largMm, un: 'mm', alt: 7 * 115 / largMm });
 }
 /** SVG do código de barras. largura em px (tela) ou mm (impressão, com unidade 'mm'). */
 function svgBarras(v, { alt = 46, larg = 260, un = 'px', texto = true } = {}) {
