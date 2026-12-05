@@ -1,4 +1,4 @@
-/* Agente impressor único – Postos Pichilau (v1.2.0)
+/* Agente impressor único – Postos Pichilau (v1.2.1)
  * Roda oculto no PC do posto. Pergunta ao servidor (Comanda - Servidor) se há impressões do posto e imprime:
  * HTML -> PDF (Edge headless) -> impressora (SumatraPDF, silencioso). Sem pacotes extras (Node 18+).
  * Configuração: config.json ao lado deste arquivo (criado pelo INSTALAR-AGENTE.bat).
@@ -7,12 +7,15 @@
  * v1.2.0: PORTA LOCAL (http://127.0.0.1:17890): qualquer app aberto NESTE computador (Banho, Comanda, Troca, futuros)
  *         pergunta GET /info (nome, impressoras) e manda POST /imprimir {html|pdf|png, impressora, formato, alturaMm}.
  *         Não depende de servidor nenhum: sem "servidor" no config.json o agente só atende a porta local.
- *         Segurança: só aceita páginas dos endereços em "origens" (padrão: apoio-escada.github.io e localhost). */
+ *         Segurança: só aceita páginas dos endereços em "origens" (padrão: apoio-escada.github.io e localhost).
+ * v1.2.1: POST /renomear {nome} (de qualquer app deste computador): troca o nome no config.json; no Comanda o nome
+ *         antigo vira apelido do novo (impressões já marcadas para o nome antigo continuam saindo aqui).
+ *         Código e atualização passam a vir do repositório apoio-escada/agente-impressor. */
 const fs = require('fs'), path = require('path'), os = require('os'), { execFile } = require('child_process');
-const VERSAO = '1.2.0';
+const VERSAO = '1.2.1';
 const http = require('http');
 const crypto = require('crypto');
-const DIR = __dirname, CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+const DIR = __dirname, ARQ_CFG = require('path').join(__dirname, 'config.json'), CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
 const TMP = path.join(DIR, 'tmp'); fs.mkdirSync(TMP, { recursive: true });
 const LOG = path.join(DIR, 'agente.log');
 function log(...a) {
@@ -90,7 +93,8 @@ async function ciclo() {
   await lerImpressoras();
   if (!CFG.servidor) return;          // v1.2.0: sem servidor (ex.: só o Banho) o agente atende só a porta local
   try {
-    const r = await api({ acao: 'agenteProximo', chave: CFG.chave, posto: CFG.posto, agente: CFG.nome, impressoras, padrao, versao: VERSAO, computador: os.hostname() });
+    const r = await api({ acao: 'agenteProximo', chave: CFG.chave, posto: CFG.posto, agente: CFG.nome, nomeAnterior: CFG.nomeAnterior || '', impressoras, padrao, versao: VERSAO, computador: os.hostname() });
+    if (r.renomeado && CFG.nomeAnterior) { delete CFG.nomeAnterior; salvarCfg(); log('Comanda: nome trocado para', CFG.nome); }
     if (r.erro) { log('Servidor:', r.erro); falhas++; return; }
     falhas = 0;
     imprimindo = (r.jobs || []).length > 0;
@@ -102,7 +106,7 @@ async function ciclo() {
   imprimindo = false;
 }
 // v1.1.0: atualização automática (a cada 30 min confere agente/versao.json no GitHub)
-const URL_ATUALIZA = CFG.urlAtualizacao || 'https://raw.githubusercontent.com/apoio-escada/comanda/main/agente/';
+const URL_ATUALIZA = CFG.urlAtualizacao || 'https://raw.githubusercontent.com/apoio-escada/agente-impressor/main/';
 const maior = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 let imprimindo = false;
 async function atualizar() {
@@ -128,6 +132,7 @@ const PORTA = +CFG.porta || 17890;
 const ORIGENS = (CFG.origens || ['https://apoio-escada.github.io']).concat(['http://localhost', 'http://127.0.0.1']);
 const origemOk = o => !o || ORIGENS.some(x => o === x || o.indexOf(x + ':') === 0);
 let filaLocal = Promise.resolve();
+function salvarCfg() { try { fs.writeFileSync(ARQ_CFG, JSON.stringify(CFG, null, 1)); } catch (e) { log('Não consegui gravar o config.json:', e.message); } }
 const servidorLocal = http.createServer((req, res) => {
   const o = req.headers.origin || '';
   const cab = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
@@ -138,6 +143,18 @@ const servidorLocal = http.createServer((req, res) => {
   const rota = String(req.url || '').split('?')[0];
   if (req.method === 'GET' && rota === '/info') {
     return lerImpressoras().then(() => fim(200, { ok: true, agente: 'pichilau', nome: CFG.nome || os.hostname(), computador: os.hostname(), versao: VERSAO, impressoras, padrao, edge: !!EDGE, sumatra: !!SUMATRA, servidor: !!CFG.servidor }));
+  }
+  if (req.method === 'POST' && rota === '/renomear') {
+    let corpo = ''; req.on('data', d => { corpo += d; if (corpo.length > 1e4) req.destroy(); });
+    req.on('end', () => {
+      let p; try { p = JSON.parse(corpo || '{}'); } catch (e) { return fim(400, { ok: false, erro: 'JSON inválido' }); }
+      const novo = String(p.nome || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
+      if (!novo) return fim(400, { ok: false, erro: 'Nome inválido (use letras, números, - ou _).' });
+      const velho = CFG.nome || '';
+      if (novo !== velho) { if (CFG.servidor && velho && !CFG.nomeAnterior) CFG.nomeAnterior = velho; CFG.nome = novo; salvarCfg(); log('Agente renomeado:', velho, '->', novo); }
+      fim(200, { ok: true, nome: novo, anterior: velho });
+    });
+    return;
   }
   if (req.method === 'POST' && (rota === '/imprimir' || rota === '/teste')) {
     let corpo = '';
