@@ -1,4 +1,4 @@
-/* Agente impressor único – Postos Pichilau (v1.2.1)
+/* Agente impressor único – Postos Pichilau (v1.3.0)
  * Roda oculto no PC do posto. Pergunta ao servidor (Comanda - Servidor) se há impressões do posto e imprime:
  * HTML -> PDF (Edge headless) -> impressora (SumatraPDF, silencioso). Sem pacotes extras (Node 18+).
  * Configuração: config.json ao lado deste arquivo (criado pelo INSTALAR-AGENTE.bat).
@@ -10,9 +10,13 @@
  *         Segurança: só aceita páginas dos endereços em "origens" (padrão: apoio-escada.github.io e localhost).
  * v1.2.1: POST /renomear {nome} (de qualquer app deste computador): troca o nome no config.json; no Comanda o nome
  *         antigo vira apelido do novo (impressões já marcadas para o nome antigo continuam saindo aqui).
- *         Código e atualização passam a vir do repositório apoio-escada/agente-impressor. */
+ *         Código e atualização passam a vir do repositório apoio-escada/agente-impressor.
+ * v1.3.0: LIGAÇÃO COM O BANHO (servidor do próprio posto, sem Comanda): o painel/totem deste computador manda
+ *         POST /ligar {app:'BANHO', url, token}. O agente informa as impressoras ao Banho (agente_registrar) e imprime
+ *         o que for mandado para ele (agente_pendentes), na impressora escolhida em cada pedido. Assim o totem de
+ *         qualquer computador vê e usa as impressoras de TODOS os computadores. */
 const fs = require('fs'), path = require('path'), os = require('os'), { execFile } = require('child_process');
-const VERSAO = '1.2.1';
+const VERSAO = '1.3.0';
 const http = require('http');
 const crypto = require('crypto');
 const DIR = __dirname, ARQ_CFG = require('path').join(__dirname, 'config.json'), CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
@@ -142,7 +146,19 @@ const servidorLocal = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, cab); return res.end(); }
   const rota = String(req.url || '').split('?')[0];
   if (req.method === 'GET' && rota === '/info') {
-    return lerImpressoras().then(() => fim(200, { ok: true, agente: 'pichilau', nome: CFG.nome || os.hostname(), computador: os.hostname(), versao: VERSAO, impressoras, padrao, edge: !!EDGE, sumatra: !!SUMATRA, servidor: !!CFG.servidor }));
+    return lerImpressoras().then(() => fim(200, { ok: true, agente: 'pichilau', nome: CFG.nome || os.hostname(), computador: os.hostname(), versao: VERSAO, impressoras, padrao, edge: !!EDGE, sumatra: !!SUMATRA, servidor: !!CFG.servidor, banho: !!(CFG.banho && CFG.banho.url && CFG.banho.token), banhoUrl: CFG.banho ? CFG.banho.url : '' }));
+  }
+  if (req.method === 'POST' && rota === '/ligar') {
+    let corpo = ''; req.on('data', d => { corpo += d; if (corpo.length > 1e4) req.destroy(); });
+    req.on('end', () => {
+      let p; try { p = JSON.parse(corpo || '{}'); } catch (e) { return fim(400, { ok: false, erro: 'JSON inválido' }); }
+      if (String(p.app || '').toUpperCase() !== 'BANHO') return fim(400, { ok: false, erro: 'App desconhecido' });
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(String(p.url || '')) || !/^[\w-]{16,80}$/.test(String(p.token || ''))) return fim(400, { ok: false, erro: 'Dados de ligação inválidos' });
+      const mudou = !CFG.banho || CFG.banho.url !== p.url || CFG.banho.token !== p.token;
+      CFG.banho = { url: p.url, token: p.token }; if (mudou) { delete CFG.banhoDesde; salvarCfg(); log('Ligado ao Banho.'); banhoRegistrar(); }
+      fim(200, { ok: true });
+    });
+    return;
   }
   if (req.method === 'POST' && rota === '/renomear') {
     let corpo = ''; req.on('data', d => { corpo += d; if (corpo.length > 1e4) req.destroy(); });
@@ -179,4 +195,47 @@ const servidorLocal = http.createServer((req, res) => {
 servidorLocal.on('error', e => log('Porta local', PORTA, 'indisponível:', e.message));
 servidorLocal.listen(PORTA, '127.0.0.1', () => log('Porta local pronta: http://127.0.0.1:' + PORTA));
 log('Agente', VERSAO, 'iniciado –', CFG.nome, '/', CFG.posto, '– Edge:', EDGE ? 'ok' : 'NÃO', '– Sumatra:', SUMATRA ? 'ok' : 'NÃO');
+// ---------------------------------------------------------------- v1.3.0: Banho (servidor do posto)
+async function banhoApi(acao, dados) {
+  const r = await fetch(CFG.banho.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ acao, token: CFG.banho.token, nome: CFG.nome || os.hostname() }, dados || {})) });
+  return r.json();
+}
+let banhoCfgImp = {};
+async function banhoRegistrar() {
+  if (!CFG.banho || !CFG.banho.url) return;
+  try {
+    await lerImpressoras();
+    const r = await banhoApi('agente_registrar', { lista: impressoras, padrao, versao: VERSAO, computador: os.hostname() });
+    if (r && r.ok) banhoCfgImp = r.cfg || {}; else log('Banho recusou o registro:', (r && r.erro) || '?');
+  } catch (e) { log('Banho: falha ao registrar:', e.message); }
+}
+async function banhoLaco() {
+  for (;;) {
+    if (!CFG.banho || !CFG.banho.url) { await new Promise(ok => setTimeout(ok, 15000)); continue; }
+    try {
+      if (!CFG.banhoDesde) {   // primeira vez: começa do agora (não imprime o que já passou)
+        const r0 = await banhoApi('agente_pendentes', { desde: '0', operadores: ['__nenhum__'] });
+        CFG.banhoDesde = (r0 && r0.ultimo) || String(Date.now()); salvarCfg();
+      }
+      const r = await banhoApi('agente_pendentes', { desde: CFG.banhoDesde, operadores: ['__nenhum__'], esperar: true });
+      if (!r || !r.ok) { log('Banho:', (r && r.erro) || 'sem resposta'); await new Promise(ok => setTimeout(ok, 15000)); continue; }
+      for (const it of r.itens || []) {
+        try {
+          if (!it.pdf) throw new Error('sem PDF');
+          const a = await banhoApi('agente_imagem', { arquivo: it.pdf });
+          if (!a || !a.ok || !a.png) throw new Error((a && a.erro) || 'arquivo não veio');
+          const imp = it.impressora || (it.tipo === 'senha' ? banhoCfgImp.senha : (banhoCfgImp.fechamento || banhoCfgImp.senha)) || '';
+          imprimindo = true;
+          const onde = await imprimir({ Id: 'B' + it.id, Titulo: it.tipo + ' ' + it.ref, App: 'BANHO', pdf: a.png, Formato: '80mm', Impressora: imp });
+          log('Impresso (Banho):', it.tipo, it.ref, '->', onde);
+        } catch (e) { log('ERRO ao imprimir (Banho)', it.tipo, it.ref + ':', e.message); }
+        finally { imprimindo = false; }
+        if (Number(it.id) > Number(CFG.banhoDesde)) { CFG.banhoDesde = String(it.id); salvarCfg(); }
+      }
+      if (r.ultimo && Number(r.ultimo) > Number(CFG.banhoDesde)) { CFG.banhoDesde = String(r.ultimo); salvarCfg(); }
+      await new Promise(ok => setTimeout(ok, 1500));
+    } catch (e) { log('Banho: erro no laço:', e.message); await new Promise(ok => setTimeout(ok, 10000)); }
+  }
+}
+banhoRegistrar(); setInterval(banhoRegistrar, 60000); banhoLaco();
 (async function laco() { await ciclo(); setTimeout(laco, Math.max(3, +CFG.intervaloSeg || 4) * 1000 * (falhas > 5 ? 5 : 1)); })();
