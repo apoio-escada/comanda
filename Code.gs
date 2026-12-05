@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.12.0';
+const VERSAO_SERVIDOR = '1.12.1';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -932,7 +932,17 @@ function chave_(nome) {
   if (!k) { k = Utilities.getUuid().replace(/-/g, '') + uuid_(); setConfig_(nome, k); }
   return k;
 }
+// v1.12.1: apelidos de agentes renomeados (nome antigo -> novo), por posto, nas propriedades do script
+function apelidos_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('AG_APELIDOS') || '{}'); } catch (e) { return {}; } }
+function apelido_(posto, nome) { const m = apelidos_()[posto] || {}; let n = nome, k = 0; while (m[n] && k++ < 10) n = m[n]; return n; }
+function salvarApelido_(posto, velho, novo) {
+  const t = apelidos_(); const m = t[posto] = t[posto] || {};
+  delete m[novo]; m[velho] = novo;
+  Object.keys(m).forEach(k => { if (m[k] === velho) m[k] = novo; });
+  PropertiesService.getScriptProperties().setProperty('AG_APELIDOS', JSON.stringify(t));
+}
 function enfileirar_(posto, app, titulo, html, formato, alturaMm, agente, impressora, usuario) {
+  if (agente) agente = apelido_(posto, agente);   // ajustes antigos com o nome anterior continuam valendo
   return comTrava_(() => gravar_('Impressoes', { Id: uuid_(), Posto: posto, App: txt_(app, 30), Titulo: txt_(titulo, 80), Html: String(html || '').slice(0, 45000), Formato: formato === 'A4' ? 'A4' : '80mm', AlturaMm: String(alturaMm || ''), Agente: txt_(agente, 60), Impressora: txt_(impressora, 120), Status: 'PENDENTE', CriadoEm: agora_(), Usuario: txt_(usuario, 60) }));
 }
 function enfileirarAgente_(c, posto, u, op) {
@@ -994,15 +1004,24 @@ function agenteProximo_(req) {
   const posto = txt_(req.posto, 20), nome = txt_(req.agente, 60) || 'AGENTE';
   return comTrava_(() => {
     const ag = agora_();
-    const l = ler_('Agentes'); let a = l.find(x => x.Nome === nome && x.Posto === posto) || { Nome: nome, Posto: posto };
+    const l = ler_('Agentes'); let a = l.find(x => x.Nome === nome && x.Posto === posto);
+    // v1.12.1: agente renomeado (em qualquer app): a linha antiga vira a nova e o nome antigo vira apelido
+    let renomeado = false;
+    const ant = txt_(req.nomeAnterior, 60);
+    if (ant && ant !== nome) {
+      const velho = l.find(x => x.Nome === ant && x.Posto === posto);
+      if (velho && !a) { velho.Nome = nome; a = velho; }
+      salvarApelido_(posto, ant, nome); renomeado = true;
+    }
+    a = a || { Nome: nome, Posto: posto };
     if (req.impressoras) a.Impressoras = JSON.stringify((req.impressoras || []).slice(0, 40).map(x => txt_(x, 120)));
     if (req.padrao !== undefined) a.Padrao = txt_(req.padrao, 120);
     a.Versao = txt_(req.versao, 20); a.Computador = txt_(req.computador, 60); a.UltimoSinal = ag;
     gravar_('Agentes', a);
-    const fila = ler_('Impressoes', 3000).filter(x => x.Posto === posto && (x.Status === 'PENDENTE' || (x.Status === 'PEGO' && minEntre_(x.PegoEm, ag) >= 3)) && (!x.Agente || x.Agente === nome));
+    const fila = ler_('Impressoes', 3000).filter(x => x.Posto === posto && (x.Status === 'PENDENTE' || (x.Status === 'PEGO' && minEntre_(x.PegoEm, ag) >= 3)) && (!x.Agente || x.Agente === nome || apelido_(posto, x.Agente) === nome));
     const jobs = fila.slice(0, 3);
     jobs.forEach(x => { x.Status = 'PEGO'; x.PegoEm = ag; x.PegoPor = nome; gravar_('Impressoes', x); });
-    return { ok: true, versao: VERSAO_SERVIDOR, jobs: jobs.map(x => ({ Id: x.Id, Titulo: x.Titulo, Html: x.Html, Formato: x.Formato, AlturaMm: x.AlturaMm, Impressora: x.Impressora, App: x.App })) };
+    return { ok: true, versao: VERSAO_SERVIDOR, renomeado: renomeado, jobs: jobs.map(x => ({ Id: x.Id, Titulo: x.Titulo, Html: x.Html, Formato: x.Formato, AlturaMm: x.AlturaMm, Impressora: x.Impressora, App: x.App })) };
   });
 }
 function agenteConcluir_(req) {
