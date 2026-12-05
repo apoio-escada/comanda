@@ -1,11 +1,16 @@
-/* Agente impressor único – Postos Pichilau (v1.1.0)
+/* Agente impressor único – Postos Pichilau (v1.2.0)
  * Roda oculto no PC do posto. Pergunta ao servidor (Comanda - Servidor) se há impressões do posto e imprime:
  * HTML -> PDF (Edge headless) -> impressora (SumatraPDF, silencioso). Sem pacotes extras (Node 18+).
  * Configuração: config.json ao lado deste arquivo (criado pelo INSTALAR-AGENTE.bat).
  * v1.1.0: imprime também PDF/imagem de outros apps (ex.: senha e fechamento do Banho: job "BUSCAR:{url,corpo}")
- *         e se atualiza sozinho pelo GitHub (agente/versao.json), sem precisar reinstalar. */
+ *         e se atualiza sozinho pelo GitHub (agente/versao.json), sem precisar reinstalar.
+ * v1.2.0: PORTA LOCAL (http://127.0.0.1:17890): qualquer app aberto NESTE computador (Banho, Comanda, Troca, futuros)
+ *         pergunta GET /info (nome, impressoras) e manda POST /imprimir {html|pdf|png, impressora, formato, alturaMm}.
+ *         Não depende de servidor nenhum: sem "servidor" no config.json o agente só atende a porta local.
+ *         Segurança: só aceita páginas dos endereços em "origens" (padrão: apoio-escada.github.io e localhost). */
 const fs = require('fs'), path = require('path'), os = require('os'), { execFile } = require('child_process');
-const VERSAO = '1.1.0';
+const VERSAO = '1.2.0';
+const http = require('http');
 const crypto = require('crypto');
 const DIR = __dirname, CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
 const TMP = path.join(DIR, 'tmp'); fs.mkdirSync(TMP, { recursive: true });
@@ -55,10 +60,10 @@ async function buscarArquivo(job) {
 }
 async function imprimir(job) {
   if (!SUMATRA) throw new Error('SumatraPDF não encontrado');
-  const base = path.join(TMP, job.Id), html = base + '.html', pdf = base + '.pdf';
+  const base = path.join(TMP, String(job.Id || ('L' + Date.now() + Math.random().toString(36).slice(2, 6))).replace(/[^\w-]/g, '')), html = base + '.html', pdf = base + '.pdf';
   let h = String(job.Html || '');
-  if (h.indexOf('BUSCAR:') === 0) {
-    const arq = await buscarArquivo(job);
+  if (h.indexOf('BUSCAR:') === 0 || job.pdf || job.png) {
+    const arq = job.pdf || job.png ? { pdf: job.pdf, png: job.png } : await buscarArquivo(job);
     if (arq.pdf) { fs.writeFileSync(pdf, Buffer.from(arq.pdf, 'base64')); }
     else {
       const png = Buffer.from(arq.png, 'base64'), t = tamanhoPng(png), larg = job.Formato === 'A4' ? 186 : 80;
@@ -82,8 +87,9 @@ async function imprimir(job) {
 }
 let falhas = 0;
 async function ciclo() {
+  await lerImpressoras();
+  if (!CFG.servidor) return;          // v1.2.0: sem servidor (ex.: só o Banho) o agente atende só a porta local
   try {
-    await lerImpressoras();
     const r = await api({ acao: 'agenteProximo', chave: CFG.chave, posto: CFG.posto, agente: CFG.nome, impressoras, padrao, versao: VERSAO, computador: os.hostname() });
     if (r.erro) { log('Servidor:', r.erro); falhas++; return; }
     falhas = 0;
@@ -117,5 +123,43 @@ async function atualizar() {
   } catch (e) { log('Atualização não conferida:', e.message); }
 }
 setTimeout(atualizar, 60000); setInterval(atualizar, 30 * 60000);
+// ---------------------------------------------------------------- v1.2.0: porta local para os apps deste computador
+const PORTA = +CFG.porta || 17890;
+const ORIGENS = (CFG.origens || ['https://apoio-escada.github.io']).concat(['http://localhost', 'http://127.0.0.1']);
+const origemOk = o => !o || ORIGENS.some(x => o === x || o.indexOf(x + ':') === 0);
+let filaLocal = Promise.resolve();
+const servidorLocal = http.createServer((req, res) => {
+  const o = req.headers.origin || '';
+  const cab = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (o && origemOk(o)) Object.assign(cab, { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Vary': 'Origin' });
+  const fim = (st, obj) => { res.writeHead(st, cab); res.end(JSON.stringify(obj)); };
+  if (!origemOk(o)) return fim(403, { ok: false, erro: 'Origem não autorizada' });
+  if (req.method === 'OPTIONS') { res.writeHead(204, cab); return res.end(); }
+  const rota = String(req.url || '').split('?')[0];
+  if (req.method === 'GET' && rota === '/info') {
+    return lerImpressoras().then(() => fim(200, { ok: true, agente: 'pichilau', nome: CFG.nome || os.hostname(), computador: os.hostname(), versao: VERSAO, impressoras, padrao, edge: !!EDGE, sumatra: !!SUMATRA, servidor: !!CFG.servidor }));
+  }
+  if (req.method === 'POST' && (rota === '/imprimir' || rota === '/teste')) {
+    let corpo = '';
+    req.on('data', d => { corpo += d; if (corpo.length > 20e6) req.destroy(); });
+    req.on('end', () => {
+      let p; try { p = JSON.parse(corpo || '{}'); } catch (e) { return fim(400, { ok: false, erro: 'JSON inválido' }); }
+      if (rota === '/teste') p = { html: `<!doctype html><html><head><meta charset="utf-8"></head><body style="font-family:Arial;width:72mm;text-align:center"><h3>Teste do agente ${CFG.nome || ''}</h3><p>${new Date().toLocaleString('pt-BR')}</p><p>Impressora: ${String(p.impressora || 'padrão').replace(/[<>&]/g, '')}</p></body></html>`, impressora: p.impressora, alturaMm: 60, titulo: 'Teste', app: p.app || 'TESTE' };
+      if (!p.html && !p.pdf && !p.png) return fim(400, { ok: false, erro: 'Nada para imprimir' });
+      const job = { Titulo: String(p.titulo || 'Impressão').slice(0, 80), App: String(p.app || 'APP').slice(0, 20), Html: p.html || '', pdf: p.pdf, png: p.png, Formato: p.formato === 'A4' ? 'A4' : '80mm', AlturaMm: p.alturaMm, Impressora: String(p.impressora || '') };
+      const copias = Math.min(5, Math.max(1, +p.copias || 1));
+      filaLocal = filaLocal.then(async () => {
+        imprimindo = true;
+        try { let onde = ''; for (let i = 0; i < copias; i++) onde = await imprimir(job); log('Impresso (local):', job.App, job.Titulo, '->', onde); fim(200, { ok: true, impressora: onde }); }
+        catch (e) { log('ERRO ao imprimir (local)', job.Titulo + ':', e.message); fim(500, { ok: false, erro: e.message }); }
+        finally { imprimindo = false; }
+      });
+    });
+    return;
+  }
+  fim(404, { ok: false, erro: 'Rota desconhecida' });
+});
+servidorLocal.on('error', e => log('Porta local', PORTA, 'indisponível:', e.message));
+servidorLocal.listen(PORTA, '127.0.0.1', () => log('Porta local pronta: http://127.0.0.1:' + PORTA));
 log('Agente', VERSAO, 'iniciado –', CFG.nome, '/', CFG.posto, '– Edge:', EDGE ? 'ok' : 'NÃO', '– Sumatra:', SUMATRA ? 'ok' : 'NÃO');
 (async function laco() { await ciclo(); setTimeout(laco, Math.max(3, +CFG.intervaloSeg || 4) * 1000 * (falhas > 5 ? 5 : 1)); })();
