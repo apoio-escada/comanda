@@ -16,7 +16,7 @@
  *         o que for mandado para ele (agente_pendentes), na impressora escolhida em cada pedido. Assim o totem de
  *         qualquer computador vê e usa as impressoras de TODOS os computadores. */
 const fs = require('fs'), path = require('path'), os = require('os'), { execFile } = require('child_process');
-const VERSAO = '1.3.0';
+const VERSAO = '1.3.1';
 const http = require('http');
 const crypto = require('crypto');
 const DIR = __dirname, ARQ_CFG = require('path').join(__dirname, 'config.json'), CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
@@ -35,6 +35,23 @@ process.on('exit', () => { try { fs.unlinkSync(LOCK); } catch (e) { } });
 const run = (cmd, args, ms = 60000) => new Promise((ok, erro) => execFile(cmd, args, { timeout: ms, windowsHide: true }, (e, out, err) => e ? erro(new Error((err || e.message || '').toString().slice(0, 300))) : ok(String(out))));
 const acha = l => l.find(p => p && fs.existsSync(p));
 const EDGE = CFG.edge || acha(['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe']);
+// v1.3.1: perfil próprio do Edge (com o Edge do usuário aberto, o headless passava a ordem para a janela aberta e saía sem gerar o PDF)
+const NAVS = [CFG.edge].concat(['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe', path.join(process.env.LOCALAPPDATA || '', 'Google\\Chrome\\Application\\chrome.exe')]).filter((p, i, l) => p && l.indexOf(p) === i && fs.existsSync(p));
+const PERFIL = path.join(DIR, 'perfil-pdf');
+const esperaArq = async (f, ms) => { for (let t = 0; t < ms / 250; t++) { try { if (fs.statSync(f).size > 0) return true; } catch (e) { } await new Promise(ok => setTimeout(ok, 250)); } return false; };
+async function gerarPdf(html, pdf) {
+  const url = 'file:///' + html.replace(/\\/g, '/');
+  let ultimo = '';
+  for (const nav of NAVS) for (const modo of ['--headless=new', '--headless']) {
+    try { fs.unlinkSync(pdf); } catch (e) { }
+    try {
+      await run(nav, [modo, '--user-data-dir=' + PERFIL, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu', '--no-sandbox', '--no-pdf-header-footer', '--print-to-pdf-no-header', '--run-all-compositor-stages-before-draw', '--virtual-time-budget=3000', '--print-to-pdf=' + pdf, url], 60000);
+    } catch (e) { ultimo = e.message; }
+    if (await esperaArq(pdf, 4000)) return;
+    log('PDF não saiu com', path.basename(nav), modo, ultimo ? '(' + ultimo.slice(0, 150) + ')' : '');
+  }
+  throw new Error('PDF não foi gerado' + (NAVS.length ? '' : ' (Edge/Chrome não encontrado)'));
+}
 const SUMATRA = CFG.sumatra || acha([path.join(DIR, 'SumatraPDF.exe'), 'C:\\AgenteImpressor\\SumatraPDF.exe', 'C:\\Program Files\\SumatraPDF\\SumatraPDF.exe']);
 
 let impressoras = [], padrao = '', ultImp = 0;
@@ -79,12 +96,11 @@ async function imprimir(job) {
     }
   }
   if (!fs.existsSync(pdf)) {
-  if (!EDGE) throw new Error('Edge/Chrome não encontrado');
+  if (!NAVS.length) throw new Error('Edge/Chrome não encontrado');
   const pagina = job.Formato === 'A4' ? '@page{size:A4;margin:12mm}' : `@page{size:80mm ${Math.max(60, +job.AlturaMm || 200)}mm;margin:0}`;
   h = h.includes('</head>') ? h.replace('</head>', `<style>${pagina}</style></head>`) : `<style>${pagina}</style>` + h;
   fs.writeFileSync(html, h, 'utf8');
-  await run(EDGE, ['--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--run-all-compositor-stages-before-draw', '--print-to-pdf=' + pdf, 'file:///' + html.replace(/\\/g, '/')], 60000);
-  if (!fs.existsSync(pdf)) throw new Error('PDF não foi gerado');
+  await gerarPdf(html, pdf);
   }
   const imp = job.Impressora || CFG.impressora || '';
   const args = imp ? ['-print-to', imp] : ['-print-to-default'];
