@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.13.3'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.14.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -149,7 +149,7 @@ async function api(acao, dados = {}) {
     try { j = await r.json(); } catch (e) { throw new Error('O servidor respondeu de um jeito inesperado. Tente de novo.'); }
   }
   if (j.erro === 'SESSAO') { sair(true); throw new Error(j.msg || 'Sessão terminou.'); }
-  if (j.erro === 'TROCAR_SENHA') { telaTrocarSenha(true); throw new Error('Defina uma nova senha para continuar.'); }
+  if (j.erro === 'TROCAR_SENHA') { LU.trocarObrigatorio().then(() => iniciar()); throw new Error('Defina uma nova senha para continuar.'); }
   if (j.erro) throw new Error(j.erro);
   if (j.agora) S.desloc = isoMs(j.agora) - Date.now();
   if (typeof j.naoLidas === 'number') { S.naoLidas = j.naoLidas; marcarBadge(); }
@@ -157,10 +157,8 @@ async function api(acao, dados = {}) {
 }
 function salvarSessao() { ls('cmd_sessao', { token: S.token, user: S.user, posto: S.posto, postos: S.postos }); }
 function sair(expirou) {
-  if (!expirou && S.token) api('sair').catch(() => {});
-  S.token = null; S.user = null; ls('cmd_sessao', null);
-  if (expirou) toast('Sua sessão terminou. Entre de novo.', 'erro');
-  telaLogin();
+  S.token = null; S.user = null; ls('cmd_sessao', null); pararVigia();
+  if (expirou) telaLogin('Sua sessão terminou. Entre de novo.'); else LU.sair();
 }
 
 /* ============ ESTRUTURA ============ */
@@ -181,7 +179,7 @@ function montarTopo() {
   if (!S.user) { t.innerHTML = '<div class="marca"><span class="logo">🧾</span><span class="txt"><b>Comanda</b><small>Postos Pichilau</small></span></div>'; $('#nav').innerHTML = ''; document.body.classList.remove('com-nav'); return; }
   t.innerHTML = `<div class="marca"><span class="logo">🧾</span><span class="txt"><b>Comanda</b><small>${esc(S.posto ? S.posto.Nome : '')}</small></span></div>
     ${S.postos.length > 1 ? `<select id="tPosto" aria-label="Posto">${S.postos.map(p => `<option value="${esc(p.Codigo)}"${S.posto && p.Codigo === S.posto.Codigo ? ' selected' : ''}>${esc(p.Nome)}</option>`).join('')}</select>` : '<span class="cresce"></span>'}
-    <span id="rede" class="rede oculto"></span><button class="topo-btn" id="tUser" title="Conta">${esc((S.user.Nome || '').split(' ')[0])} ▾</button>`;
+    <span id="rede" class="rede oculto"></span><button class="topo-btn" id="tApps" title="Outros apps" onclick="LU.menuApps()">▦</button><button class="topo-btn" id="tUser" title="Conta">${esc((S.user.Nome || '').split(' ')[0])} ▾</button>`;
   if ($('#tPosto')) $('#tPosto').onchange = e => { S.posto = S.postos.find(p => p.Codigo === e.target.value); salvarSessao(); carregarInicio().then(() => ir(abas()[0][0])); };
   $('#tUser').onclick = menuConta;
   $('#nav').innerHTML = abas().map(([k, ic, n]) => `<button data-tela="${k}"><span class="ic">${ic}</span>${esc(n)}${k === 'chat' ? '<span class="badge oculto" id="bChat"></span>' : ''}${/^c\d$/.test(k) ? `<span class="ponto oculto" id="p${k}"></span>` : ''}</button>`).join('');
@@ -194,11 +192,12 @@ function marcarRascunhos() { ['c1', 'c2', 'c3', 'c4'].forEach(k => { const p = $
 function menuConta() {
   const m = abrirModal('Conta', `<p><b>${esc(S.user.Nome)}</b><br><span class="suave">${esc(NOME_PERFIL[S.user.Perfil])} · ${esc(S.user.Login)}</span></p><div class="botoes col">
     <button class="btn" id="mAvisos">🔔 Avisos e som neste aparelho</button>${nivel() >= 2 ? '<button class="btn" id="mCasa">⭐ Meus clientes da casa</button>' : ''}${nivel() >= 2 ? '<button class="btn" id="mImpr">🖨️ Impressão neste computador</button>' : ''}
-    <button class="btn" id="mSenha">${S.user.Perfil === 'FRENTISTA' ? 'Trocar meu PIN' : 'Trocar minha senha'}</button><button class="btn" id="mSair">Sair</button></div><p class="suave peq">Comanda v${VERSAO}</p>`);
+    <button class="btn" id="mApps">▦ Outros apps</button><button class="btn" id="mSenha">Trocar meu PIN / senha</button><button class="btn" id="mSair">Sair (todos os apps)</button></div><p class="suave peq">Comanda v${VERSAO}</p>`);
   $('#mAvisos', m.el).onclick = () => { m.fechar(); configurarAvisos(); };
   if ($('#mCasa', m.el)) $('#mCasa', m.el).onclick = () => { m.fechar(); meusDaCasa(); };
   if ($('#mImpr', m.el)) $('#mImpr', m.el).onclick = () => { m.fechar(); configurarImpressao(); };
-  $('#mSenha', m.el).onclick = () => { m.fechar(); telaTrocarSenha(false); };
+  $('#mSenha', m.el).onclick = () => { m.fechar(); LU.trocarSenha().then(ok => { if (ok) toast('Trocado.'); }); };
+  $('#mApps', m.el).onclick = () => { m.fechar(); LU.menuApps(); };
   $('#mSair', m.el).onclick = () => { m.fechar(); sair(); };
 }
 function ir(tela) {
@@ -209,40 +208,13 @@ function ir(tela) {
 }
 
 /* ============ LOGIN ============ */
-function telaLogin() {
-  montarTopo();
-  const modo = ls('cmd_modo') || 'frentista';
-  V(`<div class="login"><h1>Entrar</h1>
-    <div class="abas" role="tablist"><button data-m="frentista" class="${modo === 'frentista' ? 'ativo' : ''}">Frentista</button><button data-m="outros" class="${modo !== 'frentista' ? 'ativo' : ''}">Caixa, líder, gerente</button></div>
-    <div class="bloco">${modo === 'frentista'
-      ? `<div class="campo"><label for="lU">Matrícula</label><input id="lU" inputmode="numeric" autocomplete="username" value="${esc(ls('cmd_ultimo_f') || '')}"></div>
-         <div class="campo"><label for="lS">PIN (4 números)</label><input id="lS" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" class="pin"></div>`
-      : `${(ls('cmd_logins') || []).length ? `<div class="campo"><label for="lSel">Usuário</label><select id="lSel">${(ls('cmd_logins') || []).map(u => `<option value="${esc(u.l)}"${u.l === ls('cmd_ultimo_o') ? ' selected' : ''}>${esc(u.n)} (${esc(u.l)})</option>`).join('')}<option value="">Outro usuário…</option></select></div>` : ''}
-         <div class="campo${(ls('cmd_logins') || []).length ? ' oculto' : ''}" id="lUc"><label for="lU">Usuário</label><input id="lU" autocomplete="username" autocapitalize="off" value="${esc(ls('cmd_ultimo_o') || '')}"></div>
-         <div class="campo"><label for="lS">Senha</label><input id="lS" type="password" autocomplete="current-password"></div>`}
-      <button class="btn btn-oleo largo" id="lOk">Entrar</button>
-      <button class="btn-link" id="lEsq">Esqueci ${modo === 'frentista' ? 'o PIN' : 'a senha'} / primeiro acesso</button>
-      <p class="suave peq">O código vai para o e-mail que o gerente definiu para o seu perfil. Peça o código a quem recebe esse e-mail.</p></div></div>`);
-  $('#lEsq').onclick = () => esqueciSenha($('#lU').value.trim(), modo === 'frentista');
-  $$('.abas [data-m]').forEach(b => { b.onclick = () => { ls('cmd_modo', b.dataset.m); telaLogin(); }; });
-  if ($('#lSel')) { const sel = $('#lSel'), sinc = () => { $('#lUc').classList.toggle('oculto', !!sel.value); $('#lU').value = sel.value; }; sel.onchange = () => { sinc(); (sel.value ? $('#lS') : $('#lU')).focus(); }; sinc(); }
-  const entrar = () => ocupado($('#lOk'), async () => {
-    const login = $('#lU').value.trim(), senha = $('#lS').value;
-    if (!login || !senha) throw new Error('Preencha os dois campos.');
-    const j = await api('login', { login, senha, aparelho: (navigator.userAgent.match(/\(([^)]+)\)/) || [])[1] || '' });
-    ls(modo === 'frentista' ? 'cmd_ultimo_f' : 'cmd_ultimo_o', login);
-    if (modo !== 'frentista') { const l = (ls('cmd_logins') || []).filter(u => u.l !== login); l.unshift({ l: login, n: j.usuario.Nome }); ls('cmd_logins', l.slice(0, 8)); }
-    S.token = j.token; S.user = j.usuario; S.postos = j.postos;
-    S.posto = j.postos.find(p => p.Codigo === (ls('cmd_posto') || '')) || j.postos[0];
-    salvarSessao();
-    if (S.user.TrocarSenha === 'SIM') return telaTrocarSenha(true);
-    await iniciar();
-  });
-  $('#lOk').onclick = entrar;
-  $('#lS').onkeydown = e => { if (e.key === 'Enter') entrar(); };
-  if (modo === 'frentista') $('#lS').oninput = e => { if (e.target.value.length === 4 && $('#lU').value.trim()) entrar(); };
-  setTimeout(() => ($('#lU').value ? $('#lS') : $('#lU')).focus(), 50);
-  pararVigia();
+/* 1.14.0: login único (código do colaborador + PIN/senha) – login-unico.js do Parciais */
+async function telaLogin(msg) {
+  S.token = null; S.user = null; montarTopo(); pararVigia();
+  V('<div class="login"><h1>Comanda</h1><p class="suave">Entre com o seu código de colaborador.</p></div>');
+  const s = msg ? await LU.expirou(msg) : await LU.entrar();
+  S.token = s.tok; S.user = null; S.posto = null; S.postos = []; salvarSessao();
+  await iniciar();
 }
 function esqueciSenha(login0, frent) {
   const m = abrirModal('Esqueci / primeiro acesso', `<div id="esq1"><div class="campo"><label for="eL">${frent ? 'Matrícula' : 'Usuário'}</label><input id="eL" ${frent ? 'inputmode="numeric"' : 'autocapitalize="off"'} value="${esc(login0 || '')}"></div>
@@ -302,7 +274,8 @@ async function iniciar() {
   montarTopo();
   V('<p class="vazio">Carregando…</p>');
   try { await carregarInicio(); }
-  catch (e) { S.produtos = ls('cmd_prod_' + (S.posto || {}).Codigo) || []; indexarProdutos(); toast(e.message, 'erro'); }
+  catch (e) { S.produtos = ls('cmd_prod_' + (S.posto || {}).Codigo) || []; indexarProdutos(); toast(e.message, 'erro');
+    if (!S.user) { V(`<div class="login"><p>${esc(e.message)}</p><div class="botoes col"><button class="btn btn-oleo" onclick="iniciar()">Tentar de novo</button><button class="btn" onclick="LU.menuApps()">▦ Outros apps</button><button class="btn" onclick="sair()">Sair</button></div></div>`); return; } }
   montarTopo();
   iniciarVigia();
   if (fazComanda()) await recuperarRascunhos();
@@ -1462,8 +1435,11 @@ async function meusDaCasa() {
 let ULT_FOCO = 0;
 window.addEventListener('focus', () => { if (!S.user || document.querySelector('.modal-fundo')) return; if (S.tela !== 'fila' || Date.now() - ULT_FOCO < 30000) return; ULT_FOCO = Date.now(); telaFila(true, true).catch(() => {}); });
 function iniciarApp() {
-  const s = ls('cmd_sessao');
-  if (s && s.token) { Object.assign(S, s); iniciar(); } else telaLogin();
+  LU.config({ app: 'comanda', nome: 'Comanda', servidor: CFG.SERVIDOR, aoSair: () => ls('cmd_sessao', null), aoMudar: x => { if (!x || x.tok !== S.token) location.reload(); } });
+  const s = ls('cmd_sessao'), lu = LU.sessao();
+  if (lu) { if (s && s.token === lu.tok) Object.assign(S, s); else { S.token = lu.tok; S.user = null; S.posto = null; S.postos = []; } iniciar(); }
+  else if (s && /^U/.test(s.token || '')) { Object.assign(S, s); iniciar(); }   // entrou pela aba Comanda do Banho
+  else telaLogin();
   if ('serviceWorker' in navigator && !CFG.DEMO && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 

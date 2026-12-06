@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.12.1';
+const VERSAO_SERVIDOR = '1.13.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -48,17 +48,20 @@ function rotear_(req) {
   memoNovo_();
   try {
     const a = String(req.acao || '');
+    const lu = luAcao_(req, 'comanda'); if (lu) return lu;   // login único (1.13.0)
     if (a === 'login') return login_(req);
     if (a === 'ping') return { ok: true, versao: VERSAO_SERVIDOR, agora: agora_() };
     if (a === 'agenteProximo') return agenteProximo_(req);
     if (a === 'agenteConcluir') return agenteConcluir_(req);
     if (a === 'imprimirExterno') return imprimirExterno_(req);
     if (a === 'agentesExterno') return agentesExterno_(req);
-    if (a === 'pedirCodigo') return pedirCodigo_(req);
-    if (a === 'redefinirComCodigo') return redefinirComCodigo_(req);
+    if (a === 'pedirCodigo') { const r = luPedirCodigo_({ codigo: req.login }); return r.erro ? r : { ok: true, msg: r.msg, perfil: r.tipo === 'pin' ? 'FRENTISTA' : 'LIDER' }; }
+    if (a === 'redefinirComCodigo') { const r = luRedefinir_({ codigo: req.login, cod: req.codigo, nova: req.nova }, 'comanda'); return r.erro ? r : { ok: true, perfil: r.pessoa.tipo === 'pin' ? 'FRENTISTA' : 'LIDER' }; }
     const u = sessao_(req.token);
+    if (!u && String(req.token || '').charAt(0) === 'U' && luSessao_(req.token)) return { erro: 'Seu cadastro não tem acesso ao Comanda. Fale com o gerente.' };
     if (!u) return { erro: 'SESSAO', msg: 'Sua sessão terminou. Entre de novo.' };
-    if (a === 'sair') { apagarSessao_(req.token); return { ok: true }; }
+    if (a === 'sair') { if (String(req.token).charAt(0) === 'U') { luAcao_({ acao: 'luSair', tok: req.token }, 'comanda'); try { CacheService.getScriptCache().remove('ses_' + req.token); } catch (e) { } } else apagarSessao_(req.token); return { ok: true }; }
+    if (a === 'trocarSenha' && String(req.token).charAt(0) === 'U') return luAcao_({ acao: 'luTrocar', tok: req.token, atual: req.atual, nova: req.nova }, 'comanda');
     if (a === 'trocarSenha') { const rt = trocarSenha_(u, req); try { CacheService.getScriptCache().remove('ses_' + req.token); } catch (e) { } return rt; }
     if (u.TrocarSenha === 'SIM') return { erro: 'TROCAR_SENHA' };
     // novidades sem mudança: responde sem abrir a planilha (v1.10.0)
@@ -315,7 +318,7 @@ function sincronizarParciais_(u, posto, req) {
   // usuários do Parciais (líder/gerente/triagem): colunas achadas pelo título
   const us = linhas('Usuarios').map(r => {
     const pega = re => { const k = Object.keys(r).find(c => c[0] === '_' && re.test(c.slice(1))); return k ? String(r[k]).trim() : ''; };
-    return { login: pega(/^(login|usuario)$/), nome: pega(/^nome/), papel: pega(/^(papel|perfil|tipo|funcao)$/), posto: pega(/^posto/), ativo: pega(/^ativo/), email: pega(/^e ?mail/) };
+    return { login: pega(/^codigo$/), nome: pega(/^nome/), papel: pega(/^(papel|perfil|tipo|funcao)$/), posto: pega(/^posto/), ativo: pega(/^ativo/), email: pega(/^e ?mail/) };
   }).filter(x => x.login && (!x.posto || x.posto.toUpperCase() === pcod.toUpperCase() || x.posto === '*') && /lider|gerente|triagem/.test(norm_(x.papel)));
   const res = { ok: true, criados: 0, atualizados: 0, desativados: 0, semSenha: 0, posto: pcod, colaboradores: colabs.length, usuariosParciais: us.length };
   comTrava_(() => {
@@ -334,17 +337,18 @@ function sincronizarParciais_(u, posto, req) {
       if ('ini' in dados) { x.HoraInicio = /^\d\d:\d\d$/.test(dados.ini || '') ? dados.ini : ''; x.HoraFim = /^\d\d:\d\d$/.test(dados.fim || '') ? dados.fim : ''; }
       if (dados.escalas) x.Escalas = limparEscalas_(dados.escalas);
       if (x.Origem === 'PARCIAIS' || novo) x.Ativo = dados.ativo === false ? 'NAO' : 'SIM';
+      if (x.Origem === 'PARCIAIS' && perfilNovo && x.Perfil !== perfilNovo) { x.Perfil = perfilNovo; if (!novo) { res.atualizados++; gravar_('Usuarios', x); } }
       if (dados.funcao !== undefined && x.Perfil === 'LIDER' && !x.Funcao) x.Funcao = /caixa|triagem/.test(norm_(dados.funcao)) ? 'CAIXA' : 'PISTA';
       if (dados.email && !x.Email) x.Email = emailOk_(dados.email);
       if (novo) { todos.push(x); res.criados++; gravar_('Usuarios', x); }
       else if (antes !== JSON.stringify([x.Nome, x.HoraInicio, x.HoraFim, x.Escalas, x.Ativo, x.Funcao])) { res.atualizados++; if (x.Ativo === 'NAO') res.desativados++; gravar_('Usuarios', x); }
       if (!x.Hash && x.Ativo !== 'NAO') res.semSenha++;
     };
+    us.forEach(x => aplicar(x.login, { nome: x.nome, ativo: !/^(nao|não|false|0)$/i.test(x.ativo), funcao: x.papel, email: x.email }, perfilDaFuncao_(x.papel)));
     colabs.forEach(k => {
       const esc = Array.isArray(k.escalas) && k.escalas.length ? k.escalas : [{ desde: '', tipo: k.escala || 'diario', base: '' }];
       aplicar(String(k.cod).trim(), { nome: k.nome, ini: k.ini || '', fim: k.fim || '', escalas: esc, ativo: k.ativo !== false, funcao: k.funcao || '' }, perfilDaFuncao_(k.funcao));
     });
-    us.forEach(x => aplicar(x.login, { nome: x.nome, ativo: !/^(nao|não|false|0)$/i.test(x.ativo), funcao: x.papel, email: x.email }, perfilDaFuncao_(x.papel)));
     setConfig_('PARCIAIS_SINC_' + posto.Codigo, agora_());
   });
   log_(u ? u.Login : 'sistema', 'SINC_PARCIAIS', JSON.stringify(res));
@@ -493,30 +497,36 @@ function numTxt_(s) { const n = num_(String(s).includes(',') ? s : String(s).rep
 
 /* ================= LOGIN ================= */
 function login_(req) {
-  const login = txt_(req.login, 40).toLowerCase(), senha = String(req.senha || '');
-  if (!login || !senha) return { erro: 'Preencha usuário e senha.' };
-  return comTrava_(() => {
-    const u = ler_('Usuarios').find(x => String(x.Login).toLowerCase() === login);
-    if (!u || u.Ativo === 'NAO') { log_(login, 'LOGIN_FALHA', 'usuário inexistente/inativo'); return { erro: 'Usuário ou senha incorretos.' }; }
-    if (!u.Hash) return { erro: 'Primeiro acesso: toque em "Esqueci a senha / primeiro acesso" para receber o código e criar ' + (u.Perfil === 'FRENTISTA' ? 'seu PIN.' : 'sua senha.') };
-    const ag = agora_();
-    if (u.BloqueadoAte && u.BloqueadoAte > ag) return { erro: 'Muitas tentativas erradas. Tente de novo às ' + u.BloqueadoAte.slice(11, 16) + ' ou peça ao gerente para trocar a senha.' };
-    if (hash_(u.Sal, senha) !== u.Hash) {
-      u.Erros = String((+u.Erros || 0) + 1);
-      if (+u.Erros >= MAX_ERROS) { u.BloqueadoAte = somaMin_(ag, BLOQUEIO_MIN); u.Erros = '0'; }
-      gravar_('Usuarios', u);
-      log_(login, 'LOGIN_FALHA', 'senha errada');
-      return { erro: u.BloqueadoAte && u.BloqueadoAte > ag ? 'Muitas tentativas erradas. Bloqueado por ' + BLOQUEIO_MIN + ' minutos.' : 'Usuário ou senha incorretos.' };
-    }
-    u.Erros = '0'; u.BloqueadoAte = ''; u.UltimoAcesso = ag;
-    gravar_('Usuarios', u);
-    const token = Utilities.getUuid().replace(/-/g, '') + uuid_();
-    limparSessoes_();
-    const ac = gravar_('Acessos', { Id: uuid_(), Login: u.Login, Nome: u.Nome, Perfil: u.Perfil, Posto: u.Posto, Inicio: ag, UltimoSinal: ag, Aparelho: txt_(req.aparelho, 120) });
-    gravar_('Sessoes', { Token: token, Login: u.Login, Expira: somaMin_(ag, SESSAO_HORAS * 60), Criada: ag, AcessoId: ac.Id });
-    log_(u.Login, 'LOGIN', u.Perfil);
-    return { ok: true, token, usuario: pubUsuario_(u), postos: postosDoUsuario_(u).map(pubPosto_), versao: VERSAO_SERVIDOR };
+  // 1.13.0: login único – código do colaborador + PIN/senha conferidos na planilha do Parciais.
+  const r = luLogin_({ codigo: req.login, senha: req.senha, aparelho: req.aparelho }, 'comanda');
+  if (r.erro) return { erro: r.msg || r.erro };
+  const u = usuarioLU_(r.pessoa);
+  if (!u) return { erro: 'Seu cadastro não tem acesso ao Comanda. Fale com o gerente.' };
+  log_(u.Login, 'LOGIN', u.Perfil + ' (login único)');
+  return { ok: true, token: r.tok, usuario: pubUsuario_(u), postos: postosDoUsuario_(u).map(pubPosto_), versao: VERSAO_SERVIDOR, pessoa: r.pessoa, trocar: r.trocar };
+}
+/** Posto do Comanda que corresponde ao posto do Parciais (Postos.ParciaisPosto ou o próprio código). */
+function postoDoParciais_(pc) {
+  const l = ler_('Postos').filter(p => p.Ativo !== 'NAO');
+  const x = l.find(p => String(p.ParciaisPosto || '').trim() === String(pc)) || l.find(p => p.Codigo === String(pc)) || (l.length === 1 ? l[0] : null);
+  return x ? x.Codigo : '';
+}
+/** Usuário do Comanda para a pessoa do login único: cria ou acerta (perfil pela função do Parciais). */
+function usuarioLU_(p) {
+  if (!p) return null;
+  if (p.admin) { const a = ler_('Usuarios').find(x => x.Perfil === 'ADMIN' && x.Ativo !== 'NAO'); return a ? Object.assign({}, a, { TrocarSenha: 'NAO' }) : null; }
+  const perfil = p.perfis && p.perfis.comanda; if (!perfil) return null;
+  const cod = String(p.codigo).toLowerCase();
+  let u = ler_('Usuarios').find(x => String(x.Login).toLowerCase() === cod);
+  const precisa = !u || (u.Origem === 'PARCIAIS' && (u.Perfil !== perfil || u.Ativo === 'NAO' || u.Nome !== p.nome)) || u.TrocarSenha === 'SIM';
+  if (precisa) comTrava_(() => {
+    u = ler_('Usuarios').find(x => String(x.Login).toLowerCase() === cod);
+    if (!u) { u = { Login: p.codigo, Nome: txt_(p.nome, 80), Perfil: perfil, Posto: postoDoParciais_(p.posto), Ativo: 'SIM', TrocarSenha: 'NAO', Erros: '0', CriadoEm: agora_(), Origem: 'PARCIAIS', Hash: '', Sal: '' }; gravar_('Usuarios', u); log_(u.Login, 'USUARIO_CRIADO', 'login único · ' + perfil); return; }
+    if (u.Origem === 'PARCIAIS') { u.Perfil = perfil; u.Ativo = 'SIM'; u.Nome = txt_(p.nome, 80); }
+    u.TrocarSenha = 'NAO'; gravar_('Usuarios', u);
   });
+  if (u.Ativo === 'NAO') return null;
+  return u;
 }
 function limparSessoes_() {
   const sh = aba_('Sessoes'), ag = agora_();
@@ -529,6 +539,12 @@ function sessao_(token) {
   if (!token) return null;
   const c = CacheService.getScriptCache(), k = 'ses_' + token, em = c.get(k);
   if (em) { try { const o = JSON.parse(em); if (o.exp >= agora_()) return o.u; } catch (e) { } }
+  if (String(token).charAt(0) === 'U') {
+    const u = usuarioLU_(luSessao_(token)); if (!u) return null;
+    try { if (!c.get('luac_' + token)) { c.put('luac_' + token, '1', 21600); gravar_('Acessos', { Id: uuid_(), Login: u.Login, Nome: u.Nome, Perfil: u.Perfil, Posto: u.Posto, Inicio: agora_(), UltimoSinal: agora_(), Aparelho: 'login único' }); } } catch (e) { }
+    try { c.put(k, JSON.stringify({ exp: '9999', u: u }), 120); } catch (e) { }
+    return u;
+  }
   const s = ler_('Sessoes', 3000).find(x => x.Token === token);
   if (!s || s.Expira < agora_()) return null;
   const u = ler_('Usuarios').find(x => x.Login === s.Login);
@@ -1661,4 +1677,279 @@ function importarClientes_(u, posto, req) {
     log_(u.Login, 'IMPORTOU_CLIENTES', novos.length + ' novos, ' + at + ' nomes atualizados');
     return { ok: true, msg: novos.length + ' cliente(s) novo(s) e ' + at + ' nome(s) atualizado(s).' };
   });
+}
+
+/* ===== login único: a planilha das senhas é a do Parciais (Config PARCIAIS_PLANILHA_ID) ===== */
+function luPlanilha_() { const id = config_().PARCIAIS_PLANILHA_ID || '1mhCKpcluyXdppkSQNPDhqAadE8ezsWtKFYNmcA72Nmc'; return SpreadsheetApp.openById(id); }
+/* ===================== LOGIN ÚNICO 1.0.0 (Postos Pichilau) =====================
+ * Mesmo arquivo nos servidores do Parciais, Comanda, Troca de Óleo e Encerrante ARLA.
+ * Senhas e sessões ficam na planilha "Parciais de Venda – Controle" (abas LoginSenhas e LoginSessoes).
+ * Cada servidor define luPlanilha_() (a planilha do Parciais) e chama luAcao_(pedido, 'app') no doPost.
+ * Login = código do colaborador (cadastro do Parciais) ou "admin". Sessão sem prazo: só termina em Sair,
+ * ao trocar a senha ou quando o colaborador é desativado.
+ * Frentista, caixa e trocador: PIN de 4 números. Líder, gerente, triagem e admin: senha de 6 ou mais.
+ */
+const LU_VERSAO = '1.0.0';
+const LU_ABAS = {
+  LoginSenhas: ['Codigo', 'Nome', 'Posto', 'Alg', 'Sal', 'Hash', 'Extra', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'Apelidos', 'AlteradoEm', 'Ativo'],
+  LoginSessoes: ['Token', 'Codigo', 'Pessoa', 'Criada', 'UltimoUso', 'App', 'Aparelho']
+};
+const LU_APELIDO_ATE = '2027-01-10';   // logins antigos (ex.: mauricio) aceitos até esta data
+const LU_MAX_ERROS = 5, LU_BLOQUEIO_MIN = 15;
+
+function luAgora_() { return Utilities.formatDate(new Date(), 'America/Recife', 'yyyy-MM-dd HH:mm:ss'); }
+function luNorm_(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function luSha_(s) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8); }
+function luB64_(s) { return Utilities.base64Encode(luSha_(s)); }
+function luHex_(s) { return luSha_(s).map(function (x) { return ('0' + (x & 255).toString(16)).slice(-2); }).join(''); }
+/** Confere a senha contra um hash. Algoritmos: C (novo/Comanda), T (Troca), P (usuário do Parciais), PA (admin do Parciais). */
+function luConfere_(h, senha) {
+  if (!h || !h.hash) return false;
+  senha = String(senha);
+  if (h.alg === 'C') return luB64_(h.sal + '|' + senha) === h.hash;
+  if (h.alg === 'T') return luHex_(h.sal + '|' + senha) === h.hash;
+  if (h.alg === 'P') return luB64_('parciais|u|' + h.sal + '|' + senha) === h.hash;
+  if (h.alg === 'PA') return luB64_('parciais|' + senha) === h.hash;
+  return false;
+}
+function luNovoHash_(senha) { const sal = Utilities.getUuid().replace(/-/g, '').slice(0, 16); return { alg: 'C', sal: sal, hash: luB64_(sal + '|' + senha) }; }
+
+/* ---------- planilha ---------- */
+let LU_SS_ = null;
+function luSS_() { return LU_SS_ || (LU_SS_ = luPlanilha_()); }
+function luAba_(n) {
+  const ss = luSS_(); let sh = ss.getSheetByName(n);
+  if (!sh) { sh = ss.insertSheet(n); sh.getRange('A:Z').setNumberFormat('@'); sh.getRange(1, 1, 1, LU_ABAS[n].length).setValues([LU_ABAS[n]]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  return sh;
+}
+function luLer_(n) {
+  const sh = luAba_(n), last = sh.getLastRow(); if (last < 2) return [];
+  const cab = LU_ABAS[n], v = sh.getRange(2, 1, last - 1, cab.length).getValues();
+  return v.map(function (r, i) { const o = { _l: i + 2 }; cab.forEach(function (c, k) { o[c] = r[k] === null || r[k] === undefined ? '' : String(r[k]); }); return o; });
+}
+function luGravar_(n, o) {
+  const sh = luAba_(n), cab = LU_ABAS[n], row = cab.map(function (c) { return o[c] === undefined || o[c] === null ? '' : String(o[c]); });
+  if (o._l) sh.getRange(o._l, 1, 1, cab.length).setValues([row]); else { sh.appendRow(row); o._l = sh.getLastRow(); }
+  return o;
+}
+function luTrava_(f) { const l = LockService.getScriptLock(); l.waitLock(20000); try { return f(); } finally { l.releaseLock(); } }
+
+/* ---------- quem é a pessoa (cadastro do Parciais) ---------- */
+function luLinhasParciais_(nome) {
+  const sh = luSS_().getSheetByName(nome); if (!sh || sh.getLastRow() < 2) return { cab: [], rows: [] };
+  const v = sh.getDataRange().getValues(); return { cab: v[0].map(function (c) { return String(c).trim(); }), rows: v.slice(1) };
+}
+function luCfgs_() {
+  const c = CacheService.getScriptCache(), em = c.get('lu_cfgs');
+  if (em) { try { return JSON.parse(em); } catch (e) { } }
+  const t = luLinhasParciais_('Config'), o = {};
+  t.rows.forEach(function (r) { try { const j = JSON.parse(r[1]); o[String(r[0])] = { nome: j.nome || '', colaboradores: (j.colaboradores || []).map(function (k) { return { cod: String(k.cod || '').trim(), nome: k.nome || '', funcao: k.funcao || '', lider: k.lider || '', ativo: k.ativo !== false }; }), emailCodigos: j.emailCodigos || {}, gerenteEmail: (j.destinos && j.destinos.gerente && j.destinos.gerente.email) || '' }; } catch (e) { } });
+  try { const s = JSON.stringify(o); if (s.length < 90000) c.put('lu_cfgs', s, 300); } catch (e) { }
+  return o;
+}
+function luUsuariosParciais_() {
+  const t = luLinhasParciais_('Usuarios'), i = function (n) { return t.cab.indexOf(n); };
+  return t.rows.map(function (r) { return { usuario: String(r[i('Usuario')] || '').trim(), posto: String(r[i('Posto')] || ''), nome: String(r[i('Nome')] || ''), lider: String(r[i('LiderId')] || ''), papel: String(r[i('Papel')] || 'lider'), ativo: String(r[i('Ativo')]) !== 'NAO', codigo: i('Codigo') >= 0 ? String(r[i('Codigo')] || '').trim() : '' }; });
+}
+/** Perfil de cada app a partir do papel (Usuarios do Parciais) e da função (colaboradores). */
+function luPerfis_(papel, funcao) {
+  const f = luNorm_(funcao);
+  if (papel === 'admin') return { parciais: 'admin', comanda: 'ADMIN', troca: 'ADMIN', encerrante: 'admin' };
+  if (papel === 'gerente' || /gerente/.test(f)) return { parciais: papel === 'gerente' ? 'gerente' : 'pista', comanda: 'GERENTE', troca: 'GERENTE', encerrante: 'gerente' };
+  if (papel === 'lider' || /lider|chefe|supervisor|encarregad/.test(f)) return { parciais: papel === 'lider' ? 'lider' : 'pista', comanda: 'LIDER', troca: 'IMPORTACAO', encerrante: 'lider' };
+  if (papel === 'triagem' || /triagem/.test(f)) return { parciais: papel === 'triagem' ? 'triagem' : 'pista', comanda: 'CAIXA', troca: 'IMPORTACAO', encerrante: '' };
+  if (/caixa/.test(f)) return { parciais: 'pista', comanda: 'CAIXA', troca: 'CAIXA', encerrante: '' };
+  if (/troca|lubrific/.test(f)) return { parciais: 'pista', comanda: 'FRENTISTA', troca: 'TROCADOR', encerrante: '' };
+  return { parciais: 'pista', comanda: 'FRENTISTA', troca: '', encerrante: '' };
+}
+/** Devolve a pessoa do código, ou null se não existe/inativa. */
+function luPessoa_(codigo) {
+  codigo = String(codigo || '').trim().toLowerCase();
+  if (!codigo) return null;
+  if (codigo === 'admin') return { codigo: 'admin', nome: 'Administrador', posto: '*', funcao: 'Administrador', papel: 'admin', usuario: 'admin', lider: '', admin: true, tipo: 'senha', perfis: luPerfis_('admin', '') };
+  const cfgs = luCfgs_(); let col = null, posto = '';
+  Object.keys(cfgs).forEach(function (p) { cfgs[p].colaboradores.forEach(function (k) { if (!col && k.cod.toLowerCase() === codigo) { col = k; posto = p; } }); });
+  const us = luUsuariosParciais_().filter(function (u) { return u.codigo.toLowerCase() === codigo; })[0] || null;
+  if (col && !col.ativo && !(us && us.ativo)) return null;
+  if (!col && !(us && us.ativo)) return null;
+  const papel = us && us.ativo ? us.papel : '';
+  const funcao = col ? col.funcao : (papel === 'gerente' ? 'Gerente' : papel === 'triagem' ? 'Triagem' : 'Líder');
+  const p = {
+    codigo: col ? col.cod : us.codigo, nome: (col && col.nome) || (us && us.nome) || codigo, posto: posto || (us && us.posto) || '',
+    funcao: funcao, papel: papel, usuario: papel ? us.usuario : '', lider: (us && papel ? us.lider : '') || (col ? col.lider : ''), admin: false
+  };
+  p.perfis = luPerfis_(papel, funcao);
+  p.tipo = /^(gerente|lider|triagem)$/.test(papel) || /^(GERENTE|LIDER)$/.test(p.perfis.comanda) ? 'senha' : 'pin';
+  return p;
+}
+function luRegraSenha_(tipo, nova) {
+  nova = String(nova || '');
+  if (tipo === 'pin') { if (!/^\d{4}$/.test(nova)) return 'O PIN tem 4 números.'; if (/^(\d)\1{3}$|^1234$|^4321$|^0123$/.test(nova)) return 'PIN fácil demais. Escolha outro.'; return ''; }
+  return nova.length < 6 ? 'A senha precisa ter 6 caracteres ou mais.' : '';
+}
+
+/* ---------- senhas ---------- */
+function luLinhaSenha_(codigo, comApelido) {
+  codigo = String(codigo || '').trim().toLowerCase();
+  const l = luLer_('LoginSenhas');
+  let r = l.filter(function (x) { return x.Codigo.toLowerCase() === codigo; })[0];
+  if (!r && comApelido && luAgora_().slice(0, 10) <= LU_APELIDO_ATE) r = l.filter(function (x) { return x.Apelidos && x.Apelidos.toLowerCase().split(',').map(function (s) { return s.trim(); }).indexOf(codigo) >= 0; })[0];
+  return r || null;
+}
+function luCandidatos_(r) {
+  const c = []; if (r.Hash) c.push({ alg: r.Alg || 'C', sal: r.Sal, hash: r.Hash });
+  try { (JSON.parse(r.Extra || '[]') || []).forEach(function (h) { c.push(h); }); } catch (e) { }
+  return c;
+}
+function luDefinirHash_(r, senha, trocar) {
+  const h = luNovoHash_(senha); r.Alg = h.alg; r.Sal = h.sal; r.Hash = h.hash; r.Extra = ''; r.TrocarSenha = trocar ? 'SIM' : 'NAO'; r.Erros = '0'; r.BloqueadoAte = ''; r.AlteradoEm = luAgora_();
+}
+function luMascara_(e) { const m = String(e || '').match(/^(.{2})(.*)(@.*)$/); return m ? m[1] + '***' + m[3] : ''; }
+
+/* ---------- sessões ---------- */
+function luCriarSessao_(p, app, aparelho) {
+  const tok = 'U' + Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+  const ag = luAgora_();
+  luGravar_('LoginSessoes', { Token: tok, Codigo: p.codigo, Pessoa: JSON.stringify(p), Criada: ag, UltimoUso: ag, App: app || '', Aparelho: String(aparelho || '').slice(0, 120) });
+  return tok;
+}
+/** Pessoa da sessão (ou null). Guarda 5 min no cache deste servidor. */
+function luSessao_(tok) {
+  tok = String(tok || '');
+  if (!/^U[0-9a-f]{40}$/.test(tok)) return null;
+  const c = CacheService.getScriptCache(), k = 'lus_' + tok, em = c.get(k);
+  if (em) { try { return JSON.parse(em); } catch (e) { } }
+  const sh = luAba_('LoginSessoes'), f = sh.getRange('A:A').createTextFinder(tok).matchEntireCell(true).findNext();
+  if (!f) return null;
+  const row = sh.getRange(f.getRow(), 1, 1, LU_ABAS.LoginSessoes.length).getValues()[0];
+  let p = null; try { p = JSON.parse(String(row[2])); } catch (e) { return null; }
+  const ag = luAgora_();
+  if (String(row[4]).slice(0, 10) !== ag.slice(0, 10)) { try { sh.getRange(f.getRow(), 5).setValue(ag); } catch (e) { } }
+  try { c.put(k, JSON.stringify(p), 300); } catch (e) { }
+  return p;
+}
+function luApagarSessoes_(filtro) {
+  const sh = luAba_('LoginSessoes'), l = luLer_('LoginSessoes').filter(filtro).map(function (x) { return x._l; }).sort(function (a, b) { return b - a; });
+  l.forEach(function (n) { sh.deleteRow(n); });
+  return l.length;
+}
+/** Encerra as sessões de quem foi desativado no Parciais (o Parciais chama ao salvar o cadastro). */
+function luLimparInativos_() {
+  CacheService.getScriptCache().remove('lu_cfgs');
+  const vistos = {};
+  return luApagarSessoes_(function (s) { if (s.Codigo === 'admin') return false; if (!(s.Codigo in vistos)) vistos[s.Codigo] = !!luPessoa_(s.Codigo); return !vistos[s.Codigo]; });
+}
+
+/* ---------- ações (sem login, exceto as marcadas) ---------- */
+function luAcao_(b, app) {
+  const A = String(b.action || b.acao || '');
+  if (A.indexOf('lu') !== 0) return null;
+  try {
+    if (A === 'luLogin') return luLogin_(b, app);
+    if (A === 'luPedirCodigo') return luPedirCodigo_(b);
+    if (A === 'luRedefinir') return luRedefinir_(b, app);
+    const p = luSessao_(b.tok);
+    if (!p) return { erro: 'SESSAO', msg: 'Sua sessão terminou. Entre de novo.' };
+    if (A === 'luSessao') return { ok: true, pessoa: p };
+    if (A === 'luSair') { luTrava_(function () { luApagarSessoes_(function (s) { return s.Token === b.tok; }); }); CacheService.getScriptCache().remove('lus_' + b.tok); return { ok: true }; }
+    if (A === 'luTrocar') return luTrocar_(p, b);
+    if (A === 'luDefinir') return luDefinir_(p, b);
+    if (A === 'luSituacao') return luSituacao_(p, b);
+    return { erro: 'Ação desconhecida: ' + A };
+  } catch (e) { return { erro: 'Erro no login: ' + String(e && e.message || e).slice(0, 150) }; }
+}
+function luLogin_(b, app) {
+  const cod0 = String(b.codigo || '').trim().toLowerCase(), senha = String(b.senha || '');
+  if (!cod0 || !senha) return { erro: 'Digite o código e a senha.' };
+  return luTrava_(function () {
+    let r = luLinhaSenha_(cod0, true);
+    const codigo = r ? r.Codigo.toLowerCase() : cod0, apelido = r && codigo !== cod0;
+    const p = luPessoa_(codigo);
+    if (!p) return { erro: 'Código não encontrado ou inativo no cadastro do Parciais. Fale com o gerente.' };
+    if (r && r.Ativo === 'NAO') return { erro: 'Acesso bloqueado. Fale com o gerente.' };
+    const cands = r ? luCandidatos_(r) : [];
+    if (!cands.length) return { erro: 'PRIMEIRO_ACESSO', msg: 'Primeiro acesso: toque em "Primeiro acesso / esqueci" para criar ' + (p.tipo === 'pin' ? 'seu PIN.' : 'sua senha.'), tipo: p.tipo, codigo: p.codigo };
+    const ag = luAgora_();
+    if (r.BloqueadoAte && r.BloqueadoAte > ag) return { erro: 'Muitas tentativas erradas. Tente de novo às ' + r.BloqueadoAte.slice(11, 16) + ' ou peça ao gerente uma senha nova.' };
+    const ok = cands.filter(function (h) { return luConfere_(h, senha); })[0];
+    if (!ok) {
+      r.Erros = String((+r.Erros || 0) + 1);
+      if (+r.Erros >= LU_MAX_ERROS) { r.BloqueadoAte = Utilities.formatDate(new Date(Date.now() + LU_BLOQUEIO_MIN * 60000), 'America/Recife', 'yyyy-MM-dd HH:mm:ss'); r.Erros = '0'; }
+      luGravar_('LoginSenhas', r);
+      return { erro: r.BloqueadoAte > ag ? 'Muitas tentativas erradas. Bloqueado por ' + LU_BLOQUEIO_MIN + ' minutos.' : 'Código ou senha incorretos.' };
+    }
+    if (ok.alg !== 'C' || r.Extra) { r.Alg = 'C'; r.Sal = Utilities.getUuid().replace(/-/g, '').slice(0, 16); r.Hash = luB64_(r.Sal + '|' + senha); r.Extra = ''; }
+    r.Erros = '0'; r.BloqueadoAte = ''; r.Nome = p.nome; r.Posto = p.posto;
+    luGravar_('LoginSenhas', r);
+    const tok = luCriarSessao_(p, app, b.aparelho);
+    return { ok: true, tok: tok, pessoa: p, trocar: r.TrocarSenha === 'SIM', apelido: apelido ? p.codigo : '' };
+  });
+}
+function luDestinoCodigo_(p) {
+  if (p.admin) return 'apoio.escada@pichilau.com.br';
+  const c = luCfgs_()[p.posto] || {}, e = c.emailCodigos || {};
+  return String(e[p.tipo] || e.senha || c.gerenteEmail || 'apoio.escada@pichilau.com.br').split(/[;,\s]+/).filter(function (x) { return /@/.test(x); })[0] || 'apoio.escada@pichilau.com.br';
+}
+function luPedirCodigo_(b) {
+  const r0 = luLinhaSenha_(b.codigo, true), codigo = r0 ? r0.Codigo : String(b.codigo || '').trim().toLowerCase();
+  const p = luPessoa_(codigo);
+  if (!p) return { erro: 'Código não encontrado ou inativo no cadastro do Parciais. Fale com o gerente.' };
+  const c = CacheService.getScriptCache();
+  if (c.get('lucw_' + p.codigo)) return { erro: 'Já enviei um código há pouco. Espere 1 minuto.' };
+  const cod = String(Math.floor(100000 + Math.random() * 900000)), para = luDestinoCodigo_(p);
+  c.put('luc_' + p.codigo, JSON.stringify({ h: luB64_('cod|' + cod), t: 0 }), 15 * 60); c.put('lucw_' + p.codigo, '1', 60);
+  MailApp.sendEmail({ to: para, subject: 'Código de acesso de ' + p.nome + ' (' + p.codigo + '): ' + cod,
+    htmlBody: '<p>Código para criar ou trocar ' + (p.tipo === 'pin' ? 'o PIN' : 'a senha') + ' de <b>' + p.nome + '</b> (código ' + p.codigo + ') nos apps do posto:</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">' + cod + '</p><p>Vale 15 minutos. Entregue só para a própria pessoa. Se ninguém pediu, ignore.</p>' });
+  return { ok: true, msg: 'Código enviado para ' + luMascara_(para) + ' (vale 15 minutos). Peça o código a quem recebe esse e-mail.', tipo: p.tipo, codigo: p.codigo };
+}
+function luRedefinir_(b, app) {
+  const r0 = luLinhaSenha_(b.codigo, true), codigo = r0 ? r0.Codigo : String(b.codigo || '').trim().toLowerCase();
+  const p = luPessoa_(codigo); if (!p) return { erro: 'Código não encontrado.' };
+  const c = CacheService.getScriptCache(), k = 'luc_' + p.codigo; let j = null; try { j = JSON.parse(c.get(k) || 'null'); } catch (e) { }
+  if (!j) return { erro: 'Código vencido ou não pedido. Peça outro.' };
+  if (luB64_('cod|' + String(b.cod || '').replace(/\D/g, '')) !== j.h) { j.t++; if (j.t >= 5) c.remove(k); else c.put(k, JSON.stringify(j), 15 * 60); return { erro: j.t >= 5 ? 'Muitas tentativas. Peça outro código.' : 'Código incorreto.' }; }
+  const regra = luRegraSenha_(p.tipo, b.nova); if (regra) return { erro: regra };
+  c.remove(k);
+  return luTrava_(function () {
+    const r = luLinhaSenha_(p.codigo, false) || { Codigo: p.codigo, Ativo: 'SIM', Apelidos: '' };
+    r.Nome = p.nome; r.Posto = p.posto; luDefinirHash_(r, b.nova, false); luGravar_('LoginSenhas', r);
+    luApagarSessoes_(function (s) { return s.Codigo.toLowerCase() === p.codigo.toLowerCase(); });
+    return { ok: true, tok: luCriarSessao_(p, app, b.aparelho), pessoa: p, trocar: false };
+  });
+}
+function luTrocar_(p, b) {
+  const regra = luRegraSenha_(p.tipo, b.nova); if (regra) return { erro: regra };
+  return luTrava_(function () {
+    const r = luLinhaSenha_(p.codigo, false);
+    if (!r) return { erro: 'Cadastro de senha não encontrado.' };
+    if (r.TrocarSenha !== 'SIM' && !luCandidatos_(r).some(function (h) { return luConfere_(h, b.atual); })) return { erro: 'Senha atual incorreta.' };
+    luDefinirHash_(r, b.nova, false); luGravar_('LoginSenhas', r);
+    luApagarSessoes_(function (s) { return s.Codigo.toLowerCase() === p.codigo.toLowerCase() && s.Token !== b.tok; });
+    return { ok: true };
+  });
+}
+/** Gerente (do posto) ou admin define uma senha/PIN provisório; a pessoa troca no próximo acesso. */
+function luDefinir_(eu, b) {
+  if (!(eu.admin || eu.papel === 'gerente' || eu.perfis.comanda === 'GERENTE')) return { erro: 'Só o gerente ou o administrador pode fazer isso.' };
+  const p = luPessoa_(b.codigo); if (!p) return { erro: 'Código não encontrado ou inativo.' };
+  if (!eu.admin && (p.admin || p.posto !== eu.posto)) return { erro: 'Esse colaborador é de outro posto.' };
+  if (b.bloquear !== undefined) return luTrava_(function () { const r = luLinhaSenha_(p.codigo, false) || { Codigo: p.codigo, Nome: p.nome, Posto: p.posto }; r.Ativo = b.bloquear ? 'NAO' : 'SIM'; luGravar_('LoginSenhas', r); if (b.bloquear) luApagarSessoes_(function (s) { return s.Codigo === p.codigo; }); return { ok: true }; });
+  const regra = luRegraSenha_(p.tipo, b.nova); if (regra) return { erro: regra };
+  return luTrava_(function () {
+    const r = luLinhaSenha_(p.codigo, false) || { Codigo: p.codigo, Ativo: 'SIM', Apelidos: '' };
+    r.Nome = p.nome; r.Posto = p.posto; luDefinirHash_(r, b.nova, true); luGravar_('LoginSenhas', r);
+    luApagarSessoes_(function (s) { return s.Codigo === p.codigo; });
+    return { ok: true, msg: (p.tipo === 'pin' ? 'PIN' : 'Senha') + ' provisório definido para ' + p.nome + '. Ele troca no próximo acesso.' };
+  });
+}
+/** Lista de quem tem senha, quem falta fazer o primeiro acesso e quem está bloqueado (gerente/admin). */
+function luSituacao_(eu, b) {
+  if (!(eu.admin || eu.papel === 'gerente' || eu.perfis.comanda === 'GERENTE')) return { erro: 'Só o gerente ou o administrador.' };
+  const posto = eu.admin ? String(b.posto || '') : eu.posto, senhas = {};
+  luLer_('LoginSenhas').forEach(function (r) { senhas[r.Codigo.toLowerCase()] = r; });
+  const cfg = luCfgs_()[posto] || { colaboradores: [] }, l = [];
+  const add = function (cod, nome) { const p = luPessoa_(cod); if (!p) return; const r = senhas[String(cod).toLowerCase()]; l.push({ codigo: p.codigo, nome: nome || p.nome, funcao: p.funcao, tipo: p.tipo, temSenha: !!(r && (r.Hash || r.Extra)), provisoria: !!(r && r.TrocarSenha === 'SIM'), bloqueado: !!(r && r.Ativo === 'NAO') }); };
+  cfg.colaboradores.filter(function (k) { return k.ativo && k.cod; }).forEach(function (k) { add(k.cod, k.nome); });
+  luUsuariosParciais_().filter(function (u) { return u.ativo && u.codigo && u.posto === posto && !l.some(function (x) { return x.codigo === u.codigo; }); }).forEach(function (u) { add(u.codigo, u.nome); });
+  return { ok: true, lista: l };
 }
