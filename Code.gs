@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.14.1';
+const VERSAO_SERVIDOR = '1.15.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -386,7 +386,7 @@ function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
 let MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null };
 function memoNovo_() { MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null }; }
 function inval_(nome) {
-  if (ABAS_CACHE.indexOf(nome) >= 0) { try { CacheService.getScriptCache().remove('tab_' + nome); } catch (e) { } } Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
+  if (ABAS_CACHE.indexOf(nome) >= 0) { try { const cc = CacheService.getScriptCache(); cc.put('tabv_' + nome, Date.now().toString(36) + Math.random().toString(36).slice(2, 6), 21600); cc.remove('tab_' + nome); } catch (e) { } } Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
 /* Versão do posto (CacheService): muda a cada gravação de comanda, mensagem, rascunho ou posto. O app manda a última que viu;
    se não mudou, "novidades" responde na hora sem abrir a planilha. */
 const ABAS_VERSAO = ['Comandas', 'Mensagens', 'Postos'];
@@ -412,16 +412,32 @@ function aba_(nome) {
     MEMO_.sh[nome] = sh;
     return sh;
   }
-  const atual = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
-  const faltam = cab.filter(c => atual.indexOf(c) < 0);
-  if (faltam.length) {
-    const ini = atual.filter(Boolean).length + 1;
-    sh.getRange(1, ini, 1, faltam.length).setValues([faltam]);
+  // 1.15.0: confere se faltam colunas só a cada 6 h (antes: 2 leituras do cabeçalho em todo pedido)
+  if (cab) {
+    if (!MEMO_.hdr) { try { MEMO_.hdr = CacheService.getScriptCache().getAll(Object.keys(ABAS).map(n => 'hdr_' + n)) || {}; } catch (e) { MEMO_.hdr = {}; } }
+    if (!MEMO_.hdr['hdr_' + nome]) {
+      const atual = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+      const faltam = cab.filter(c => atual.indexOf(c) < 0);
+      if (faltam.length) {
+        const ini = atual.filter(Boolean).length + 1;
+        sh.getRange(1, ini, 1, faltam.length).setValues([faltam]);
+        MEMO_.cab[nome] = null; inval_(nome);
+      } else MEMO_.cab[nome] = MEMO_.cab[nome] || atual;
+      try { CacheService.getScriptCache().put('hdr_' + nome, '1', 21600); } catch (e) { }
+      MEMO_.hdr['hdr_' + nome] = '1';
+    }
   }
-  MEMO_.sh[nome] = sh; MEMO_.cab[nome] = null;
+  MEMO_.sh[nome] = sh;
   return sh;
 }
-function cab_(sh) { const n = sh.getName(); return MEMO_.cab[n] || (MEMO_.cab[n] = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String)); }
+function cab_(sh) {
+  let n = Object.keys(MEMO_.sh).filter(k => MEMO_.sh[k] === sh)[0];
+  if (n && MEMO_.cab[n]) return MEMO_.cab[n];
+  n = n || sh.getName();
+  return MEMO_.cab[n] || (MEMO_.cab[n] = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String));
+}
+/* Abas grandes (sem arquivamento): lê só as últimas linhas pedidas. As demais são lidas inteiras numa chamada só. */
+const ABAS_GRANDES = ['Log', 'Acessos', 'Impressoes', 'Fotos', 'Sessoes', 'Clientes', 'ComandasArquivo', 'MensagensArquivo', 'FotosArquivo'];
 /* 1.14.0: texto grande no CacheService em partes de 90 mil caracteres (o limite é 100 KB por chave). Ex.: Produtos (~140 KB). */
 function cacheGrandeLer_(cc, k) {
   const m = cc.get(k); if (!m) return null;
@@ -439,6 +455,32 @@ function cacheGrandeGravar_(cc, k, txt, seg) {
 }
 /** Lê a aba como objetos. ultimas = só as N linhas mais novas. */
 function ler_(nome, ultimas) {
+  // 1.15.0: abas pequenas que mudam pouco: direto do CacheService, sem abrir a planilha (gravar apaga o cache)
+  if (!ultimas && ABAS_CACHE.indexOf(nome) >= 0) {
+    let c = MEMO_.vals[nome + '|cache'];
+    if (!c) {
+      const cc = CacheService.getScriptCache(), k = 'tab_' + nome, kv = 'tabv_' + nome;
+      let ver = cc.get(kv); if (!ver) { ver = Date.now().toString(36); cc.put(kv, ver, 21600); }
+      const em = cacheGrandeLer_(cc, k);
+      if (em) { try { const o = JSON.parse(em); if (o.cab && o.v && o.ver === ver) c = { cab: o.cab, v: o.v }; } catch (e) { } }
+      if (!c) {
+        const all = aba_(nome).getDataRange().getValues(); med_('L.' + nome + '(' + (all.length - 1) + ')');
+        c = { cab: all[0].map(String), v: all.slice(1) };
+        try { cacheGrandeGravar_(cc, k, JSON.stringify({ ver: ver, cab: c.cab, v: c.v }), 600); } catch (e) { }   // ver: se alguém gravou no meio, a cópia não vale
+      }
+      MEMO_.vals[nome + '|cache'] = c; if (!MEMO_.cab[nome]) MEMO_.cab[nome] = c.cab;
+    }
+    return objs_(c.cab, c.v, 2);
+  }
+  // abas com arquivamento diário (Comandas, Mensagens, Rascunhos…): uma leitura só (cabeçalho + dados)
+  if (ABAS_GRANDES.indexOf(nome) < 0) {
+    let all = MEMO_.vals[nome + '|all'];
+    if (!all) { all = aba_(nome).getDataRange().getValues(); MEMO_.vals[nome + '|all'] = all; med_('L.' + nome + '(' + (all.length - 1) + ')'); }
+    if (!MEMO_.cab[nome]) MEMO_.cab[nome] = all[0].map(String);
+    const nn = all.length; if (nn < 2) return [];
+    const ini = ultimas ? Math.max(2, nn - ultimas + 1) : 2;
+    return objs_(all[0].map(String), all.slice(ini - 1), ini);
+  }
   const sh = aba_(nome), n = sh.getLastRow();
   if (n < 2) return [];
   const cab = cab_(sh);
@@ -451,10 +493,14 @@ function ler_(nome, ultimas) {
     MEMO_.vals[chave] = vals;
   }
   if (!vals) { vals = MEMO_.vals[chave] = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues(); med_('L.' + nome + '(' + vals.length + ')'); }
+  return objs_(cab, vals, ini);
+}
+function objs_(cab, vals, ini) {
+  const js = JSON_COLS.filter(c => cab.indexOf(c) >= 0);
   return vals.map((v, i) => {
     const o = { _l: ini + i };
     cab.forEach((c, k) => { if (c) o[c] = v[k] === null || v[k] === undefined ? '' : String(v[k]); });
-    JSON_COLS.forEach(c => { if (c in o) o[c] = jp_(o[c], c === 'Sugestao' ? null : []); });
+    js.forEach(c => { o[c] = jp_(o[c], c === 'Sugestao' ? null : []); });
     return o;
   });
 }
@@ -1370,6 +1416,7 @@ function importarProdutos_(u, posto, req) {
     const todos = atual.concat(add);
     const vals = todos.map(o => cab.map(c => c ? String(o[c] == null ? '' : o[c]) : ''));
     if (vals.length) sh.getRange(2, 1, vals.length, cab.length).setNumberFormat('@').setValues(vals);
+    inval_('Produtos');
     log_(u.Login, 'IMPORTOU_PRODUTOS', novos + ' novos, ' + alt + ' atualizados, ' + precos + ' preços');
     return { ok: true, msg: novos + ' novos, ' + alt + ' atualizados, ' + precos + ' preços.' };
   });
