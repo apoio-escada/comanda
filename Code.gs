@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.15.0';
+const VERSAO_SERVIDOR = '1.15.1';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -386,7 +386,7 @@ function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
 let MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null };
 function memoNovo_() { MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null }; }
 function inval_(nome) {
-  if (ABAS_CACHE.indexOf(nome) >= 0) { try { const cc = CacheService.getScriptCache(); cc.put('tabv_' + nome, Date.now().toString(36) + Math.random().toString(36).slice(2, 6), 21600); cc.remove('tab_' + nome); } catch (e) { } } Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
+  if (ABAS_VCACHE.indexOf(nome) >= 0) { try { const cc = CacheService.getScriptCache(); cc.put('tabv_' + nome, Date.now().toString(36) + Math.random().toString(36).slice(2, 6), 21600); cc.remove('tab_' + nome); } catch (e) { } } Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
 /* Versão do posto (CacheService): muda a cada gravação de comanda, mensagem, rascunho ou posto. O app manda a última que viu;
    se não mudou, "novidades" responde na hora sem abrir a planilha. */
 const ABAS_VERSAO = ['Comandas', 'Mensagens', 'Postos'];
@@ -399,6 +399,8 @@ function mudouRasc_(cod) { if (cod) mudouChave_('verr_' + cod); }
 function verDo_(u, cod) { return NIVEL[u.Perfil] >= 2 ? verPosto_(cod) + '.' + verChave_('verr_' + cod) : verPosto_(cod); }
 /* Abas pequenas que mudam pouco ficam também no CacheService (10 min); gravar nelas apaga o cache. */
 const ABAS_CACHE = ['Postos', 'Config', 'Usuarios', 'Produtos'];
+/* 1.15.0: também as abas que todo pedido lê (com arquivamento diário, ficam pequenas). Toda gravação passa por gravar_/anexarLinhas_/moverLinhas_, que trocam a versão. */
+const ABAS_VCACHE = ABAS_CACHE.concat(['Comandas', 'Mensagens', 'Rascunhos']);
 function aba_(nome) {
   if (MEMO_.sh[nome]) return MEMO_.sh[nome];
   const s = ss_();
@@ -456,12 +458,12 @@ function cacheGrandeGravar_(cc, k, txt, seg) {
 /** Lê a aba como objetos. ultimas = só as N linhas mais novas. */
 function ler_(nome, ultimas) {
   // 1.15.0: abas pequenas que mudam pouco: direto do CacheService, sem abrir a planilha (gravar apaga o cache)
-  if (!ultimas && ABAS_CACHE.indexOf(nome) >= 0) {
+  if (ABAS_VCACHE.indexOf(nome) >= 0) {
     let c = MEMO_.vals[nome + '|cache'];
     if (!c) {
       const cc = CacheService.getScriptCache(), k = 'tab_' + nome, kv = 'tabv_' + nome;
       let ver = cc.get(kv); if (!ver) { ver = Date.now().toString(36); cc.put(kv, ver, 21600); }
-      const em = cacheGrandeLer_(cc, k);
+      const em = MEMO_.fresco && ABAS_CACHE.indexOf(nome) < 0 ? null : cacheGrandeLer_(cc, k);
       if (em) { try { const o = JSON.parse(em); if (o.cab && o.v && o.ver === ver) c = { cab: o.cab, v: o.v }; } catch (e) { } }
       if (!c) {
         const all = aba_(nome).getDataRange().getValues(); med_('L.' + nome + '(' + (all.length - 1) + ')');
@@ -470,7 +472,8 @@ function ler_(nome, ultimas) {
       }
       MEMO_.vals[nome + '|cache'] = c; if (!MEMO_.cab[nome]) MEMO_.cab[nome] = c.cab;
     }
-    return objs_(c.cab, c.v, 2);
+    const ini = ultimas ? Math.max(2, c.v.length + 1 - ultimas + 1) : 2;
+    return objs_(c.cab, ini > 2 ? c.v.slice(ini - 2) : c.v, ini);
   }
   // abas com arquivamento diário (Comandas, Mensagens, Rascunhos…): uma leitura só (cabeçalho + dados)
   if (ABAS_GRANDES.indexOf(nome) < 0) {
@@ -540,7 +543,8 @@ function comTrava_(fn) {
   const lk = LockService.getScriptLock();
   lk.waitLock(25000);
   const cfg = MEMO_.cfg; MEMO_.vals = {}; MEMO_.cfg = cfg;
-  try { return fn(); } finally { lk.releaseLock(); }
+  const f0 = MEMO_.fresco; MEMO_.fresco = true;   // 1.15.0: dentro da trava, Comandas/Mensagens/Rascunhos vêm da planilha (linha certa mesmo se alguém mexeu à mão)
+  try { return fn(); } finally { MEMO_.fresco = f0; lk.releaseLock(); }
 }
 
 /* ================= UTIL ================= */
