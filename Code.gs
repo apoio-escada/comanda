@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.13.0';
+const VERSAO_SERVIDOR = '1.14.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -77,6 +77,11 @@ function rotear_(req) {
     if (!F) return { erro: 'Ação desconhecida: ' + a };
     if (NIVEL[u.Perfil] < F[0]) return { erro: 'Seu perfil não pode fazer isso.' };
     const r = F[1](u, posto, req) || {};
+    // 1.14.0: abrir o app num pedido só – "inicio" já traz os rascunhos e a lista da 1ª tela
+    if (a === 'inicio' && !r.erro && Array.isArray(req.junto)) {
+      r.junto = {};
+      req.junto.slice(0, 3).forEach(x => { const G = ACOES[x]; if (G && ['meusRascunhos', 'fila', 'minhas'].indexOf(x) >= 0 && NIVEL[u.Perfil] >= G[0]) { try { r.junto[x] = G[1](u, posto, {}) || {}; } catch (e) { } } });
+    }
     if (!r.erro) { if (['novidades', 'mensagens', 'enviarMensagem', 'inicio'].indexOf(a) >= 0) r.naoLidas = naoLidas_(u, posto.Codigo); r.agora = agora_(); }
     return r;
   } catch (err) {
@@ -408,6 +413,21 @@ function aba_(nome) {
   return sh;
 }
 function cab_(sh) { const n = sh.getName(); return MEMO_.cab[n] || (MEMO_.cab[n] = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String)); }
+/* 1.14.0: texto grande no CacheService em partes de 90 mil caracteres (o limite é 100 KB por chave). Ex.: Produtos (~140 KB). */
+function cacheGrandeLer_(cc, k) {
+  const m = cc.get(k); if (!m) return null;
+  if (m.charAt(0) !== '#') return m;
+  const n = +m.slice(1), ks = []; for (let i = 0; i < n; i++) ks.push(k + '_' + i);
+  const o = cc.getAll(ks); let t = '';
+  for (let i = 0; i < n; i++) { if (o[ks[i]] == null) return null; t += o[ks[i]]; }
+  return t;
+}
+function cacheGrandeGravar_(cc, k, txt, seg) {
+  if (txt.length < 95000) { cc.put(k, txt, seg); return; }
+  if (txt.length > 900000) return;
+  const partes = {}; let n = 0; for (let i = 0; i < txt.length; i += 90000) partes[k + '_' + (n++)] = txt.slice(i, i + 90000);
+  cc.putAll(partes, seg); cc.put(k, '#' + n, seg);
+}
 /** Lê a aba como objetos. ultimas = só as N linhas mais novas. */
 function ler_(nome, ultimas) {
   const sh = aba_(nome), n = sh.getLastRow();
@@ -416,9 +436,9 @@ function ler_(nome, ultimas) {
   const ini = ultimas ? Math.max(2, n - ultimas + 1) : 2, chave = nome + '|' + (ultimas || 0) + '|' + ini + '|' + n;
   let vals = MEMO_.vals[chave];
   if (!vals && !ultimas && ABAS_CACHE.indexOf(nome) >= 0) {
-    const cc = CacheService.getScriptCache(), k = 'tab_' + nome, em = cc.get(k);
+    const cc = CacheService.getScriptCache(), k = 'tab_' + nome, em = cacheGrandeLer_(cc, k);
     if (em) { try { const o = JSON.parse(em); if (o.n === n && o.w === cab.length) vals = o.v; } catch (e) { } }
-    if (!vals) { vals = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues(); try { const j = JSON.stringify({ n: n, w: cab.length, v: vals }); if (j.length < 95000) cc.put(k, j, 600); } catch (e) { } }
+    if (!vals) { vals = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues(); try { cacheGrandeGravar_(cc, k, JSON.stringify({ n: n, w: cab.length, v: vals }), 600); } catch (e) { } }
     MEMO_.vals[chave] = vals;
   }
   if (!vals) vals = MEMO_.vals[chave] = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues();
@@ -541,8 +561,8 @@ function sessao_(token) {
   if (em) { try { const o = JSON.parse(em); if (o.exp >= agora_()) return o.u; } catch (e) { } }
   if (String(token).charAt(0) === 'U') {
     const u = usuarioLU_(luSessao_(token)); if (!u) return null;
-    try { if (!c.get('luac_' + token)) { c.put('luac_' + token, '1', 21600); gravar_('Acessos', { Id: uuid_(), Login: u.Login, Nome: u.Nome, Perfil: u.Perfil, Posto: u.Posto, Inicio: agora_(), UltimoSinal: agora_(), Aparelho: 'login único' }); } } catch (e) { }
-    try { c.put(k, JSON.stringify({ exp: '9999', u: u }), 120); } catch (e) { }
+    try { if (!c.get('luac_' + token)) { const idA = uuid_(); c.put('luac_' + token, idA, 21600); gravar_('Acessos', { Id: idA, Login: u.Login, Nome: u.Nome, Perfil: u.Perfil, Posto: u.Posto, Inicio: agora_(), UltimoSinal: agora_(), Aparelho: 'login único' }); } } catch (e) { }
+    try { c.put(k, JSON.stringify({ exp: '9999', u: u }), 1800); } catch (e) { }   // 1.14.0: 30 min (antes 2 min)
     return u;
   }
   const s = ler_('Sessoes', 3000).find(x => x.Token === token);
@@ -555,7 +575,14 @@ function sessao_(token) {
 /** Marca a hora do último uso (no máximo 1 gravação a cada 2 min por acesso). */
 function sinal_(token) {
   try {
-    const c = CacheService.getScriptCache(); if (c.get('sin_' + token)) return; c.put('sin_' + token, '1', 120);
+    const c = CacheService.getScriptCache(); if (c.get('sin_' + token)) return; c.put('sin_' + token, '1', String(token).charAt(0) === 'U' ? 300 : 120);
+    if (String(token).charAt(0) === 'U') {   // 1.14.0: login único não tem linha em Sessoes – acha o acesso pelo Id guardado no cache
+      const idA = c.get('luac_' + token); if (!idA || idA === '1') return;
+      const sh = aba_('Acessos'), cab = cab_(sh), col = cab.indexOf('UltimoSinal') + 1;
+      const f = col > 0 && sh.getRange(1, 1, sh.getLastRow(), 1).createTextFinder(idA).matchEntireCell(true).findNext();
+      if (f) sh.getRange(f.getRow(), col).setNumberFormat('@').setValue(agora_());
+      return;
+    }
     const s = ler_('Sessoes', 3000).find(x => x.Token === token);
     if (!s || !s.AcessoId) return;
     const a = ler_('Acessos', 3000).find(x => x.Id === s.AcessoId);
@@ -617,10 +644,15 @@ function pubPosto_(p) {
 function doPosto_(lista, cod) { return String(lista || '').trim() === '' || String(lista).split(',').map(s => s.trim()).indexOf(cod) >= 0 || String(lista).trim() === '*'; }
 
 /* ================= FRENTISTA ================= */
-function inicio_(u, posto) {
+function inicio_(u, posto, req) {
   const produtos = ler_('Produtos').filter(p => doPosto_(p.Postos, posto.Codigo)).map(p => ({ Codigo: p.Codigo, Nome: p.Nome, Barras: p.Barras, Grupo: p.Grupo, Preco: p.Preco, PrecoEm: p.PrecoEm }));
   const equipe = ler_('Usuarios').filter(x => x.Ativo !== 'NAO' && x.Perfil !== 'ADMIN' && String(x.Posto).split(',').map(s => s.trim()).indexOf(posto.Codigo) >= 0).map(x => ({ Login: x.Login, Nome: x.Nome, Perfil: x.Perfil, HoraInicio: x.HoraInicio || '', HoraFim: x.HoraFim || '', Folgas: x.Folgas || '', Escalas: escalasDe_(x) }));
-  return { ok: true, usuario: pubUsuario_(u), posto: pubPosto_(posto), postos: postosDoUsuario_(u).map(pubPosto_), produtos, equipe, versao: VERSAO_SERVIDOR };
+  // 1.14.0: produtos só vão se mudaram desde a última vez (o app guarda a lista e manda prodVer)
+  const pj = JSON.stringify(produtos); let h = 0; for (let i = 0; i < pj.length; i++) h = (h * 31 + pj.charCodeAt(i)) | 0;
+  const prodVer = pj.length + '.' + (h >>> 0).toString(36);
+  const r = { ok: true, usuario: pubUsuario_(u), posto: pubPosto_(posto), postos: postosDoUsuario_(u).map(pubPosto_), equipe, prodVer, versao: VERSAO_SERVIDOR };
+  if (String(req && req.prodVer || '') === prodVer) r.prodIguais = true; else r.produtos = produtos;
+  return r;
 }
 /** Sugestões de cliente pela placa ou nome/empresa. Frentista recebe só nome/empresa. */
 function sugerir_(u, posto, req) {
@@ -1825,7 +1857,7 @@ function luSessao_(tok) {
   let p = null; try { p = JSON.parse(String(row[2])); } catch (e) { return null; }
   const ag = luAgora_();
   if (String(row[4]).slice(0, 10) !== ag.slice(0, 10)) { try { sh.getRange(f.getRow(), 5).setValue(ag); } catch (e) { } }
-  try { c.put(k, JSON.stringify(p), 300); } catch (e) { }
+  try { c.put(k, JSON.stringify(p), 1800); } catch (e) { }
   return p;
 }
 function luApagarSessoes_(filtro) {

@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.14.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.15.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -180,7 +180,7 @@ function montarTopo() {
   t.innerHTML = `<div class="marca"><span class="logo">🧾</span><span class="txt"><b>Comanda</b><small>${esc(S.posto ? S.posto.Nome : '')}</small></span></div>
     ${S.postos.length > 1 ? `<select id="tPosto" aria-label="Posto">${S.postos.map(p => `<option value="${esc(p.Codigo)}"${S.posto && p.Codigo === S.posto.Codigo ? ' selected' : ''}>${esc(p.Nome)}</option>`).join('')}</select>` : '<span class="cresce"></span>'}
     <span id="rede" class="rede oculto"></span><button class="topo-btn" id="tApps" title="Outros apps" onclick="LU.menuApps()">▦</button><button class="topo-btn" id="tUser" title="Conta">${esc((S.user.Nome || '').split(' ')[0])} ▾</button>`;
-  if ($('#tPosto')) $('#tPosto').onchange = e => { S.posto = S.postos.find(p => p.Codigo === e.target.value); salvarSessao(); carregarInicio().then(() => ir(abas()[0][0])); };
+  if ($('#tPosto')) $('#tPosto').onchange = e => { S.posto = S.postos.find(p => p.Codigo === e.target.value); S.lista = null; salvarSessao(); carregarInicio().then(() => ir(abas()[0][0])); };
   $('#tUser').onclick = menuConta;
   $('#nav').innerHTML = abas().map(([k, ic, n]) => `<button data-tela="${k}"><span class="ic">${ic}</span>${esc(n)}${k === 'chat' ? '<span class="badge oculto" id="bChat"></span>' : ''}${/^c\d$/.test(k) ? `<span class="ponto oculto" id="p${k}"></span>` : ''}</button>`).join('');
   $$('#nav button').forEach(b => { b.onclick = () => ir(b.dataset.tela); });
@@ -258,29 +258,65 @@ function telaTrocarSenha(obrig) {
     if (obrig) await iniciar();
   });
 }
-async function carregarInicio() {
-  const j = await api('inicio');
-  S.user = j.usuario; S.posto = j.posto; S.postos = j.postos; S.produtos = j.produtos || []; S.equipe = j.equipe || []; setTimeout(carregarEstoque, 1500);
-  ls('cmd_posto', S.posto.Codigo); salvarSessao(); ls('cmd_prod_' + S.posto.Codigo, S.produtos);
+/** 1.15.0: produtos só vêm do servidor quando mudaram (prodVer); junto = dados da 1ª tela no mesmo pedido. */
+async function carregarInicio(junto) {
+  const pc = S.posto && S.posto.Codigo, guardados = pc && ls('cmd_prod_' + pc);
+  const j = await api('inicio', { prodVer: guardados ? (ls('cmd_prodver_' + pc) || '') : '', junto: junto || [] });
+  S.user = j.usuario; S.posto = j.posto; S.postos = j.postos; S.equipe = j.equipe || []; setTimeout(carregarEstoque, 1500);
+  if (j.produtos) { S.produtos = j.produtos; ls('cmd_prod_' + S.posto.Codigo, S.produtos); ls('cmd_prodver_' + S.posto.Codigo, j.prodVer || ''); }
+  else S.produtos = ls('cmd_prod_' + S.posto.Codigo) || S.produtos || [];
+  ls('cmd_posto', S.posto.Codigo); ls('cmd_eq_' + S.posto.Codigo, S.equipe); salvarSessao();
   indexarProdutos();
+  return j;
 }
+/** Promessa com os dados que o "inicio" traz para a 1ª tela (vale por 20 s); null = pedir ao servidor. */
+function preCarregado(acao) {
+  const p = S.pre; if (!p || p.acao !== acao || Date.now() - p.em > 20000) return null;
+  S.pre = null; return p.p.catch(() => null);
+}
+const acaoDaTela = t => t === 'fila' ? 'fila' : t === 'status' ? 'minhas' : '';
 function estTxt(x) { return x.Estoque === '' || x.Estoque == null ? '' : ' · estoque ' + qtd(x.Estoque); }
 /** Saldo do estoque único vem depois, sem atrasar a abertura do app. */
 let estCarregando = false;
 async function carregarEstoque() { if (estCarregando || !S.produtos || !S.produtos.length) return; estCarregando = true;
   try { const j = await api('estoqueSaldo'); if (j && j.sd) { S.produtos.forEach(p => { p.Estoque = p.Codigo in j.sd ? j.sd[p.Codigo] : ''; }); } } catch (e) { } finally { estCarregando = false; } }
 function indexarProdutos() { S.prodBar = {}; S.produtos.forEach(p => { p._n = norm(p.Nome + ' ' + p.Codigo); String(p.Barras || '').split(/[;,\s]+/).forEach(b => { if (b) S.prodBar[b] = p; }); }); }
+const telaInicial = () => ls('cmd_tela_' + S.user.Login) && abas().some(a => a[0] === ls('cmd_tela_' + S.user.Login)) ? ls('cmd_tela_' + S.user.Login) : abas()[0][0];
+/** O que pedir junto com o "inicio" para a 1ª tela abrir sem esperar outro pedido. */
+const juntoDe = t => (!S.user || fazComanda() ? ['meusRascunhos'] : []).concat(t === 'fila' ? ['fila'] : t === 'status' ? ['minhas'] : []);   // sem usuário ainda: o servidor só devolve o que o perfil pode ver
 async function iniciar() {
   montarTopo();
+  // 1.15.0: com dados guardados no aparelho, abre na hora e atualiza por trás (antes esperava 2–3 pedidos ao servidor).
+  const temCache = !!(S.user && S.posto && ls('cmd_prod_' + S.posto.Codigo));
+  if (temCache) {
+    S.produtos = ls('cmd_prod_' + S.posto.Codigo) || []; S.equipe = ls('cmd_eq_' + S.posto.Codigo) || S.equipe || []; indexarProdutos();
+    const t = telaInicial(), pIni = carregarInicio(juntoDe(t)), ac = acaoDaTela(t);
+    S.pre = ac ? { acao: ac, p: pIni.then(j => (j.junto || {})[ac] || null), em: Date.now() } : null;
+    iniciarVigia();
+    if (fazComanda()) { const k = await perguntarRascunho(); if (k && abas().some(a => a[0] === k)) { ir(k); return depoisDoInicio(pIni); } }
+    ir(t);
+    return depoisDoInicio(pIni);
+  }
   V('<p class="vazio">Carregando…</p>');
-  try { await carregarInicio(); }
+  let j = null;
+  try { j = await carregarInicio(juntoDe(S.user ? telaInicial() : 'fila')); }
   catch (e) { S.produtos = ls('cmd_prod_' + (S.posto || {}).Codigo) || []; indexarProdutos(); toast(e.message, 'erro');
     if (!S.user) { V(`<div class="login"><p>${esc(e.message)}</p><div class="botoes col"><button class="btn btn-oleo" onclick="iniciar()">Tentar de novo</button><button class="btn" onclick="LU.menuApps()">▦ Outros apps</button><button class="btn" onclick="sair()">Sair</button></div></div>`); return; } }
   montarTopo();
   iniciarVigia();
-  if (fazComanda()) await recuperarRascunhos();
+  const jj = (j && j.junto) || {};
+  if (fazComanda()) recuperarRascunhos(jj.meusRascunhos);
+  S.pre = jj.fila ? { acao: 'fila', p: Promise.resolve(jj.fila), em: Date.now() } : jj.minhas ? { acao: 'minhas', p: Promise.resolve(jj.minhas), em: Date.now() } : null;
   if (fazComanda()) { const k = await perguntarRascunho(); if (k && abas().some(a => a[0] === k)) return ir(k); }
-  ir(ls('cmd_tela_' + S.user.Login) && abas().some(a => a[0] === ls('cmd_tela_' + S.user.Login)) ? ls('cmd_tela_' + S.user.Login) : abas()[0][0]);
+  ir(telaInicial());
+}
+/** Depois de abrir com o que estava guardado: confere o servidor e acerta topo, menu e rascunhos. */
+async function depoisDoInicio(pIni) {
+  const antes = JSON.stringify([S.posto && S.posto.AtualizarSeg, S.user && S.user.Perfil]);
+  let j; try { j = await pIni; } catch (e) { if (!e.rede) toast(e.message, 'erro'); return; }
+  montarTopo(); $$('#nav button').forEach(b => b.classList.toggle('ativo', b.dataset.tela === S.tela));
+  if (antes !== JSON.stringify([S.posto && S.posto.AtualizarSeg, S.user && S.user.Perfil])) iniciarVigia();
+  if (fazComanda()) recuperarRascunhos((j.junto || {}).meusRascunhos);
 }
 
 /* ============ COMANDA (FRENTISTA) ============ */
@@ -464,7 +500,7 @@ async function telaStatus() {
   ls('cmd_tela_' + S.user.Login, 'status');
   V('<p class="vazio">Atualizando…</p>');
   let j, semRede = false;
-  try { j = await api('minhas'); ls('cmd_minhas_' + S.user.Login, j.lista); }
+  try { const pp = preCarregado('minhas'); j = (pp && await pp) || await api('minhas'); ls('cmd_minhas_' + S.user.Login, j.lista); }
   catch (e) { if (!e.rede) throw e; semRede = true; j = { lista: ls('cmd_minhas_' + S.user.Login) || [] }; }
   if (j.posto) S.posto = j.posto;
   const l = j.lista.sort((a, b) => (ABERTOS.includes(b.Status) - ABERTOS.includes(a.Status)) || (ABERTOS.includes(a.Status) ? a.CriadoEm.localeCompare(b.CriadoEm) : b.CriadoEm.localeCompare(a.CriadoEm)));
@@ -514,9 +550,16 @@ function itensHtml(c, copiar) {
 /* ============ FILA (CAIXA / LÍDER) ============ */
 async function telaFila(manterAtual, silencioso) {
   ls('cmd_tela_' + S.user.Login, 'fila');
-  if (!$('#fila')) V(`<div class="fila-wrap"><section id="fila" class="fila-lista"><p class="vazio">Atualizando…</p></section><section id="det" class="fila-det"></section></div>`);
-  const j = await api('fila');
-  S.lista = j.lista; if (j.posto) S.posto = j.posto;
+  if (!$('#fila')) {
+    V(`<div class="fila-wrap"><section id="fila" class="fila-lista"><p class="vazio">Atualizando…</p></section><section id="det" class="fila-det"></section></div>`);
+    // 1.15.0: mostra na hora a última lista guardada; a atualizada chega em seguida
+    const guard = S.posto && ls('cmd_fila_' + S.posto.Codigo);
+    if (guard && !S.lista) { S.lista = guard; desenharFila(); const p = $('#fila .suave'); if (p) p.textContent = 'Atualizando…'; $('#det').innerHTML = '<p class="vazio">Escolha uma comanda na lista.</p>'; }
+  }
+  const pp = preCarregado('fila');
+  let j = pp ? await pp : null;
+  if (!j) j = await api('fila');
+  S.lista = j.lista; if (j.posto) S.posto = j.posto; ls('cmd_fila_' + S.posto.Codigo, j.lista);
   desenharFila();
   if (manterAtual && S.atual) { if (!silencioso) abrirComanda(S.atual.Id, {}); }
   else if (!S.atual) $('#det').innerHTML = '<p class="vazio">Escolha uma comanda na lista.</p>';
@@ -967,7 +1010,7 @@ function iniciarVigia() {
   // v1.12.0: frentista confere a cada 45 s ou mais; caixa/líder no tempo do posto (mínimo 15 s)
   const base = (S.posto && S.posto.AtualizarSeg) || 60, seg = (S.user || {}).Perfil === 'FRENTISTA' ? Math.max(45, base) : Math.max(15, base);
   VIG = { t: setInterval(vigiar, seg * 1000), ver: '', mudou: null, msg: null, enviadas: null, ultEnv: null, status: null };
-  vigiar(true);
+  const v0 = VIG; setTimeout(() => { if (VIG === v0) vigiar(true); }, 2500);   // 1.15.0: deixa a 1ª tela carregar antes
 }
 function pararVigia() { if (VIG) clearInterval(VIG.t); VIG = null; }
 document.addEventListener('click', () => { try { if (!AUDIO) AUDIO = new (window.AudioContext || window.webkitAudioContext)(); if (AUDIO.state === 'suspended') AUDIO.resume(); } catch (e) { } }, { capture: true });
@@ -1305,8 +1348,8 @@ async function syncRasc(k) {
 function syncRascPendentes() { if (!S.user) return; ['c1', 'c2', 'c3', 'c4'].forEach(k => { const r = S.user && ls(chaveRasc(k)); if (r && r._pend) syncRasc(k); }); }
 async function apagarRascServ(k) { clearTimeout(SYNC_T[k]); SYNC_URG[k] = false; delete SYNC_SIG[k]; try { await api('apagarRascunho', { slot: k }); } catch (e) { } }
 /** Ao entrar: traz do servidor as comandas em montagem (outro celular, internet caiu, saiu do app). */
-async function recuperarRascunhos() {
-  let j; try { j = await api('meusRascunhos'); } catch (e) { return; }
+async function recuperarRascunhos(pronto) {
+  let j = pronto; if (!j) { try { j = await api('meusRascunhos'); } catch (e) { return; } }
   let n = 0;
   (j.lista || []).forEach(x => {
     const loc = lerRasc(x.slot), d = x.dados || {};
