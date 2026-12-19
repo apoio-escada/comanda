@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.14.0';
+const VERSAO_SERVIDOR = '1.14.1';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -44,8 +44,17 @@ function doPost(e) {
 }
 function saida_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
+/* 1.14.1: medição – com {medir:1} a resposta traz _ms (tempo de cada etapa e de cada aba lida). */
+let MED_ = null;
+function med_(n) { if (MED_) MED_.push(n + ':' + (Date.now() - MED_.t0)); }
 function rotear_(req) {
   memoNovo_();
+  MED_ = req && req.medir ? Object.assign([], { t0: Date.now() }) : null;
+  const r = rotear0_(req);
+  if (MED_ && r && typeof r === 'object') { med_('fim'); r._ms = MED_.join(' '); }
+  return r;
+}
+function rotear0_(req) {
   try {
     const a = String(req.acao || '');
     const lu = luAcao_(req, 'comanda'); if (lu) return lu;   // login único (1.13.0)
@@ -57,7 +66,7 @@ function rotear_(req) {
     if (a === 'agentesExterno') return agentesExterno_(req);
     if (a === 'pedirCodigo') { const r = luPedirCodigo_({ codigo: req.login }); return r.erro ? r : { ok: true, msg: r.msg, perfil: r.tipo === 'pin' ? 'FRENTISTA' : 'LIDER' }; }
     if (a === 'redefinirComCodigo') { const r = luRedefinir_({ codigo: req.login, cod: req.codigo, nova: req.nova }, 'comanda'); return r.erro ? r : { ok: true, perfil: r.pessoa.tipo === 'pin' ? 'FRENTISTA' : 'LIDER' }; }
-    const u = sessao_(req.token);
+    const u = sessao_(req.token); med_('sessao');
     if (!u && String(req.token || '').charAt(0) === 'U' && luSessao_(req.token)) return { erro: 'Seu cadastro não tem acesso ao Comanda. Fale com o gerente.' };
     if (!u) return { erro: 'SESSAO', msg: 'Sua sessão terminou. Entre de novo.' };
     if (a === 'sair') { if (String(req.token).charAt(0) === 'U') { luAcao_({ acao: 'luSair', tok: req.token }, 'comanda'); try { CacheService.getScriptCache().remove('ses_' + req.token); } catch (e) { } } else apagarSessao_(req.token); return { ok: true }; }
@@ -69,14 +78,14 @@ function rotear_(req) {
       const pc = String(req.posto || ''), temAcesso = u.Posto === '*' || u.Perfil === 'ADMIN' || String(u.Posto).split(',').map(x => x.trim()).indexOf(pc) >= 0;
       if (pc && temAcesso && String(req.ver) === verDo_(u, pc)) return { ok: true, mesmo: true, ver: String(req.ver), agora: agora_() };
     }
-    sinal_(req.token);
-    const posto = postoDoPedido_(u, req.posto);
+    sinal_(req.token); med_('sinal');
+    const posto = postoDoPedido_(u, req.posto); med_('posto');
     if (!posto) return { erro: 'Sem acesso a este posto.' };
     if (a === 'novidades' && req.ver && String(req.ver) === verDo_(u, posto.Codigo)) return { ok: true, mesmo: true, ver: String(req.ver), agora: agora_() };
     const F = ACOES[a];
     if (!F) return { erro: 'Ação desconhecida: ' + a };
     if (NIVEL[u.Perfil] < F[0]) return { erro: 'Seu perfil não pode fazer isso.' };
-    const r = F[1](u, posto, req) || {};
+    const r = F[1](u, posto, req) || {}; med_(a);
     // 1.14.0: abrir o app num pedido só – "inicio" já traz os rascunhos e a lista da 1ª tela
     if (a === 'inicio' && !r.erro && Array.isArray(req.junto)) {
       r.junto = {};
@@ -441,7 +450,7 @@ function ler_(nome, ultimas) {
     if (!vals) { vals = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues(); try { cacheGrandeGravar_(cc, k, JSON.stringify({ n: n, w: cab.length, v: vals }), 600); } catch (e) { } }
     MEMO_.vals[chave] = vals;
   }
-  if (!vals) vals = MEMO_.vals[chave] = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues();
+  if (!vals) { vals = MEMO_.vals[chave] = sh.getRange(ini, 1, n - ini + 1, cab.length).getValues(); med_('L.' + nome + '(' + vals.length + ')'); }
   return vals.map((v, i) => {
     const o = { _l: ini + i };
     cab.forEach((c, k) => { if (c) o[c] = v[k] === null || v[k] === undefined ? '' : String(v[k]); });
