@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.18.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.18.1'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -286,7 +286,8 @@ function estTxt(x) { return x.Estoque === '' || x.Estoque == null ? '' : ' · es
 /** Saldo do estoque único vem depois, sem atrasar a abertura do app. */
 let estCarregando = false;
 async function carregarEstoque() { if (estCarregando || !S.produtos || !S.produtos.length) return; estCarregando = true;
-  try { const j = await api('estoqueSaldo'); if (j && j.sd) { S.produtos.forEach(p => { p.Estoque = p.Codigo in j.sd ? j.sd[p.Codigo] : ''; }); } } catch (e) { } finally { estCarregando = false; } }
+  try { const j = await api('estoqueSaldo'); if (j && (j.produtosNovos || j.lote && S.prodEm !== j.lote.relEm && !S.produtos.some(p => String(p.PrecoEm || '').replace('T', ' ') >= j.lote.relEm))) { S.prodEm = j.lote.relEm; const n = await api('inicio', { prodVer: '' }); if (n.produtos) { S.produtos = n.produtos; ls('cmd_prod_' + S.posto.Codigo, n.produtos); ls('cmd_prodver_' + S.posto.Codigo, n.prodVer || ''); indexarProdutos(); } }   // 1.18.1: relatório novo no Parciais
+    if (j && j.sd) { S.produtos.forEach(p => { p.Estoque = p.Codigo in j.sd ? j.sd[p.Codigo] : ''; }); } } catch (e) { } finally { estCarregando = false; } }
 function indexarProdutos() { S.prodBar = {}; S.produtos.forEach(p => { p._n = norm(p.Nome + ' ' + p.Codigo); String(p.Barras || '').split(/[;,\s]+/).forEach(b => { if (b) S.prodBar[b] = p; }); }); }
 const telaInicial = () => ls('cmd_tela_' + S.user.Login) && abas().some(a => a[0] === ls('cmd_tela_' + S.user.Login)) ? ls('cmd_tela_' + S.user.Login) : abas()[0][0];
 /** O que pedir junto com o "inicio" para a 1ª tela abrir sem esperar outro pedido. */
@@ -853,6 +854,7 @@ function ajPosto() {
     <div class="campo"><label for="aModoC">Como o frentista preenche</label>${sel('aModoC', [['AMBOS', 'Foto ou digitando (os dois na tela)'], ['FOTO', 'Sempre via foto'], ['MANUAL', 'Sempre manual']], p.ModoComanda)}</div>
     <div class="campo"><label for="aLc">Caixa e líder fazem comanda</label>${sel('aLc', [['SIM', 'Sim (abastecem com cartão do frentista)'], ['NAO', 'Não']], p.LiderComanda === false ? 'NAO' : 'SIM')}</div>
     <div class="campo"><label for="aAt">Adicionar em qualquer comanda aberta</label>${sel('aAt', [['SIM', 'Sim, todos do posto'], ['NAO', 'Só quem fez e o caixa']], p.AdicionarTodos === false ? 'NAO' : 'SIM')}</div>
+    <div class="campo"><label for="aPa">Produtos e preços pelo relatório do Parciais</label>${sel('aPa', [['SIM', 'Automático'], ['NAO', 'Só pelo botão Importar']], p.ProdutosAuto === false ? 'NAO' : 'SIM')}</div>
     <div class="campo"><label for="aCup">Nº do cupom ao concluir</label>${sel('aCup', [['NAO', 'Opcional'], ['SIM', 'Obrigatório']], p.CupomObrigatorio ? 'SIM' : 'NAO')}</div>
     <div class="campo"><label for="aTol">Tolerância da escala (min)</label><input id="aTol" inputmode="numeric" value="${esc(p.ToleranciaEscalaMin)}"></div>
   </div></div>
@@ -881,7 +883,7 @@ function ajPosto() {
   $('#aSalvar').onclick = e => ocupado(e.currentTarget, async () => {
     const BicosCad = $$('#bTb tr').map(tr => { const o = {}; $$('[data-b]', tr).forEach(x => { o[x.dataset.b] = x.type === 'checkbox' ? x.checked : x.value.trim(); }); return o; }).filter(b => b.bico);
     const semMotivo = BicosCad.find(b => b.lacrado && !b.motivo); if (semMotivo) throw new Error('Informe o motivo do bico ' + semMotivo.bico + ' lacrado.');
-    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value, ModoComanda: $('#aModoC').value, LiderComanda: $('#aLc').value, AdicionarTodos: $('#aAt').value,
+    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value, ModoComanda: $('#aModoC').value, LiderComanda: $('#aLc').value, AdicionarTodos: $('#aAt').value, ProdutosAuto: $('#aPa').value,
       ImprimirModo: $('#aModo').value, ImprimirDestino: $('#aDest').value, ImpressaoFormato: $('#aFmt').value, AgenteNome: $('#aAg').value, TrocaPosto: $('#aTr').value, LinkCaptacao: $('#aLk').value.trim(), PerguntasCaptacao: $('#aPg').value };
     if ($('#aTm').value.trim()) dados.TeamsCaptacao = $('#aTm').value.trim();
     const j = await api('salvarPosto', { dados });

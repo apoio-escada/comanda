@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.17.0';   // 1.17.0 (27/12/2026): todos adicionam em qualquer comanda aberta do posto (Ajustes: AdicionarTodos)
+const VERSAO_SERVIDOR = '1.17.1';   // 1.17.1: produtos e preços seguem sozinhos o último relatório do Parciais. 1.17.0 (27/12/2026): todos adicionam em qualquer comanda aberta do posto (Ajustes: AdicionarTodos)
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -12,7 +12,7 @@ const LINHAS_RECENTES = 4000; // comandas/mensagens lidas por clique (as mais no
 const ABAS = {
   Config: ['Chave', 'Valor'],
   Postos: ['Codigo', 'Nome', 'Ativo', 'Bicos', 'BicosArla', 'AlertaAmareloMin', 'AlertaVermelhoMin', 'ImprimirModo', 'ImprimirDestino', 'AgenteNome', 'TrocaPosto',
-    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda', 'ParciaisPosto', 'EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente', 'LiderComanda', 'AdicionarTodos'],
+    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda', 'ParciaisPosto', 'EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente', 'LiderComanda', 'AdicionarTodos', 'ProdutosAuto'],
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas', 'Escalas', 'Email', 'Origem'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
   Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario', 'Fotos', 'Donos'],
@@ -112,7 +112,7 @@ const ACOES = {
   importarProdutos: [3, importarProdutos_],
   importarParciais: [3, importarParciais_],
   importarClientes: [3, importarClientes_],
-  estoqueSaldo: [1, (u, posto) => ({ ok: true, ...estoqueUnico_(posto) })],
+  estoqueSaldo: [1, (u, posto) => { const e = estoqueUnico_(posto); return { ok: true, ...e, produtosNovos: produtosAuto_(u, posto, e.lote) }; }],
   novoPosto: [5, novoPosto_],
   agentes: [2, agentes_],
   adicionarItens: [1, adicionarItens_],
@@ -416,8 +416,8 @@ function aba_(nome) {
   }
   // 1.15.0: confere se faltam colunas só a cada 6 h (antes: 2 leituras do cabeçalho em todo pedido)
   if (cab) {
-    if (!MEMO_.hdr) { try { MEMO_.hdr = CacheService.getScriptCache().getAll(Object.keys(ABAS).map(n => 'hdr17_' + n)) || {}; } catch (e) { MEMO_.hdr = {}; } }
-    if (!MEMO_.hdr['hdr17_' + nome]) {
+    if (!MEMO_.hdr) { try { MEMO_.hdr = CacheService.getScriptCache().getAll(Object.keys(ABAS).map(n => 'hdr171_' + n)) || {}; } catch (e) { MEMO_.hdr = {}; } }
+    if (!MEMO_.hdr['hdr171_' + nome]) {
       const atual = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
       const faltam = cab.filter(c => atual.indexOf(c) < 0);
       if (faltam.length) {
@@ -425,8 +425,8 @@ function aba_(nome) {
         sh.getRange(1, ini, 1, faltam.length).setValues([faltam]);
         MEMO_.cab[nome] = null; inval_(nome);
       } else MEMO_.cab[nome] = MEMO_.cab[nome] || atual;
-      try { CacheService.getScriptCache().put('hdr17_' + nome, '1', 21600); } catch (e) { }
-      MEMO_.hdr['hdr17_' + nome] = '1';
+      try { CacheService.getScriptCache().put('hdr171_' + nome, '1', 21600); } catch (e) { }
+      MEMO_.hdr['hdr171_' + nome] = '1';
     }
   }
   MEMO_.sh[nome] = sh;
@@ -703,7 +703,7 @@ function pubPosto_(p) {
     MaxRascunhos: Math.min(4, Math.max(1, +p.MaxRascunhos || 2)), LinkCaptacao: p.LinkCaptacao || '', TemTeamsCaptacao: !!p.TeamsCaptacao,
     PerguntasCaptacao: String(p.PerguntasCaptacao || PERGUNTAS_PADRAO).split(/\n+/).map(x => x.trim()).filter(Boolean),
     CupomObrigatorio: p.CupomObrigatorio === 'SIM', Precos: Array.isArray(p.Precos) ? p.Precos : jp_(p.Precos, []), PrecosEm: p.PrecosEm || '', PrecosPor: p.PrecosPor || '',
-    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || '', ModoComanda: ['FOTO', 'MANUAL'].indexOf(p.ModoComanda) >= 0 ? p.ModoComanda : 'AMBOS', LiderComanda: p.LiderComanda !== 'NAO', AdicionarTodos: p.AdicionarTodos !== 'NAO'
+    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || '', ModoComanda: ['FOTO', 'MANUAL'].indexOf(p.ModoComanda) >= 0 ? p.ModoComanda : 'AMBOS', LiderComanda: p.LiderComanda !== 'NAO', AdicionarTodos: p.AdicionarTodos !== 'NAO', ProdutosAuto: p.ProdutosAuto !== 'NAO'
   };
 }
 function doPosto_(lista, cod) { return String(lista || '').trim() === '' || String(lista).split(',').map(s => s.trim()).indexOf(cod) >= 0 || String(lista).trim() === '*'; }
@@ -1341,6 +1341,7 @@ function salvarPosto_(u, posto, req) {
     if (['RESUMIDA', 'COMPLETA'].indexOf(d.ImpressaoFormato) >= 0) p.ImpressaoFormato = d.ImpressaoFormato;
     if (['AMBOS', 'BIPE', 'FALA', 'NAO'].indexOf(d.SomAviso) >= 0) p.SomAviso = d.SomAviso;
     if (['FOTO', 'MANUAL', 'AMBOS'].indexOf(d.ModoComanda) >= 0) p.ModoComanda = d.ModoComanda;
+    if ('ProdutosAuto' in d) p.ProdutosAuto = d.ProdutosAuto === 'NAO' ? 'NAO' : 'SIM';
     if ('AdicionarTodos' in d) p.AdicionarTodos = d.AdicionarTodos === 'NAO' ? 'NAO' : 'SIM';
     if ('LiderComanda' in d) p.LiderComanda = d.LiderComanda === 'NAO' ? 'NAO' : 'SIM';
     if ('CupomObrigatorio' in d) p.CupomObrigatorio = d.CupomObrigatorio === 'SIM' ? 'SIM' : 'NAO';
@@ -1751,6 +1752,13 @@ function estoqueUnico_(posto) {
   } catch (e) { log_('', 'ESTOQUE_LER_ERRO', String(e.message || e).slice(0, 200)); return vazio; }
 }
 /** Ajustes › Produtos › "Importar do estoque único (Parciais)": cadastro (nome, barras, grupo, preço do relatório) igual ao do Parciais. */
+/** 1.17.1: roda uma vez a cada relatório novo do Parciais. Liga/desliga em Ajustes › Posto (ProdutosAuto). */
+function produtosAuto_(u, posto, lote) {
+  if (!lote || !lote.relEm || posto.ProdutosAuto === 'NAO') return false;
+  try { const pr = PropertiesService.getScriptProperties(), k = 'PARC_PROD_' + posto.Codigo; if (pr.getProperty(k) === lote.relEm) return false;
+    const r = importarParciais_({ Login: 'Parciais' }, posto); if (r.erro) return false; pr.setProperty(k, lote.relEm); return true;
+  } catch (e) { log_('Parciais', 'PRODUTOS_AUTO_ERRO', String(e.message || e).slice(0, 200)); return false; }
+}
 function importarParciais_(u, posto) {
   if (!config_().PARCIAIS_PLANILHA_ID) return { erro: 'Ligue a planilha do Parciais primeiro (Ajustes › Usuários › Base de colaboradores).' };
   const ss = planParciais_(), pp = postoParciais_(posto), rel = tabP_(ss, 'EstoqueRel').filter(r => r.Posto === pp);
@@ -1758,7 +1766,7 @@ function importarParciais_(u, posto) {
   return comTrava_(() => {
     const todos = ler_('Produtos'), por = {}, novos = []; todos.forEach(p => { por[p.Codigo] = p; }); let n = 0;
     rel.forEach(r => { const p = por[r.Codigo] || { Codigo: r.Codigo, Postos: '' }, em = String(r.RelEm).replace(' ', 'T');
-      const preco = r.Preco !== '' ? numTxt_(r.Preco) : p.Preco, novoPreco = r.Preco !== '' && (!p.PrecoEm || p.PrecoEm < em) && preco !== p.Preco;
+      const temPreco = Number(numTxt_(r.Preco)) > 0, preco = temPreco ? numTxt_(r.Preco) : p.Preco, novoPreco = temPreco && (!p.PrecoEm || p.PrecoEm < em);   // 1.17.1: preço igual também ganha a data do relatório
       if (p._l && p.Nome === (r.Nome || p.Nome) && p.Barras === (r.Barras || p.Barras) && p.Grupo === (r.Grupo || p.Grupo) && !novoPreco) return;
       p.Nome = r.Nome || p.Nome; p.Barras = r.Barras || p.Barras || ''; p.Grupo = r.Grupo || p.Grupo || ''; if (novoPreco) { p.Preco = preco; p.PrecoEm = em; }
       if (!p._l) { novos.push(p); por[r.Codigo] = p; } n++; });
