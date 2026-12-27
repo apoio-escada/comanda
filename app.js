@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.15.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.16.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -566,6 +566,7 @@ async function telaFila(manterAtual, silencioso) {
 }
 const bicosTxt = c => (c.Bicos || []).length ? c.Bicos.map(b => `<span class="bico-num">${esc(b)}</span>`).join('') : '<span class="bico-num sem">—</span>';
 function desenharFila() {
+  aoPainel({ pich: 'pendentes', app: 'comanda', n: S.lista.filter(c => c.Status === 'ENVIADA').length });
   const F = { abertas: ['Abertas', c => c.Status === 'ENVIADA' || c.Status === 'EM_ATENDIMENTO'], minhas: ['Minhas', c => c.CaixaNome === S.user.Nome && ABERTOS.includes(c.Status)], pend: ['Pendentes', c => c.Status === 'PENDENTE'], conc: ['Concluídas', c => c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA'], todas: ['Todas', () => true] };
   const q = (S.busca || '').trim();
   let l = S.lista.filter(F[S.filtro][1]);
@@ -1473,6 +1474,10 @@ async function meusDaCasa() {
   $$('[data-dc]', m.el).forEach(b => { b.onclick = () => { m.fechar(); formDaCasa(j.lista[+b.dataset.dc]); }; });
 }
 
+/* 1.16.0: dentro do painel do Banho a tela ocupa a largura toda, avisa quantas comandas esperam e Esc minimiza */
+const EMBUTIDO = window.self !== window.top;
+const aoPainel = m => { if (EMBUTIDO) try { window.parent.postMessage(m, location.origin); } catch (e) { } };
+if (EMBUTIDO) { document.documentElement.classList.add('embutido'); document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('.modal-fundo')) aoPainel({ pich: 'minimizar' }); }, true); }
 /* ============ INÍCIO ============ */
 /* Voltar para a aba: só atualiza a lista em silêncio (não reabre a comanda nem mostra "Abrindo…"), no máximo a cada 30 s. */
 let ULT_FOCO = 0;
