@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.16.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.17.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -89,8 +89,15 @@ async function copiarTexto(t, comanda, campo) {
   try { await navigator.clipboard.writeText(t); }
   catch (e) { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }
   toast('Copiado: ' + (t.length > 40 ? t.slice(0, 40) + '…' : t));
-  if (comanda) api('copiou', { id: comanda, campo }).then(() => { const c = S.atual; if (c && c.Id === comanda) { (c.Copias = c.Copias || []).push({ h: '', u: S.user.Nome, c: campo }); marcarCopiado(campo); } }).catch(() => {});
+  if (comanda) { marcarCopiado(campo); copiaGuardar(comanda, campo); }
 }
+/* 1.17.0: as cópias vão juntas num pedido só (1,5 s depois da última), sem segurar a fila do servidor. */
+const COP = { id: '', campos: [], t: 0 };
+function copiaGuardar(id, campo) {
+  if (COP.id && COP.id !== id) copiaEnviar(); COP.id = id; COP.campos.push(campo); clearTimeout(COP.t); COP.t = setTimeout(copiaEnviar, 1500);
+  if (S.atual && S.atual.Id === id) (S.atual.Copias = S.atual.Copias || []).push({ h: '', u: S.user.Nome, c: campo });
+}
+function copiaEnviar() { clearTimeout(COP.t); const { id, campos } = COP; if (!id || !campos.length) return Promise.resolve(); COP.id = ''; COP.campos = []; return api('copiou', { id, campos, campo: campos[campos.length - 1] }).catch(() => {}); }
 function marcarCopiado(campo) { $$(`[data-campo="${CSS.escape(campo)}"]`).forEach(b => b.classList.add('copiado')); }
 
 /* ============ VOZ E CÂMERA ============ */
@@ -192,7 +199,7 @@ function marcarRascunhos() { ['c1', 'c2', 'c3', 'c4'].forEach(k => { const p = $
 function menuConta() {
   const m = abrirModal('Conta', `<p><b>${esc(S.user.Nome)}</b><br><span class="suave">${esc(NOME_PERFIL[S.user.Perfil])} · ${esc(S.user.Login)}</span></p><div class="botoes col">
     <button class="btn" id="mAvisos">🔔 Avisos e som neste aparelho</button>${nivel() >= 2 ? '<button class="btn" id="mCasa">⭐ Meus clientes da casa</button>' : ''}${nivel() >= 2 ? '<button class="btn" id="mImpr">🖨️ Impressão neste computador</button>' : ''}
-    <button class="btn" id="mApps">▦ Outros apps</button><button class="btn" id="mSenha">Trocar meu PIN / senha</button><button class="btn" id="mSair">Sair (todos os apps)</button></div><p class="suave peq">Comanda v${VERSAO}</p>`);
+    <button class="btn" id="mApps">▦ Outros apps</button><button class="btn" id="mSenha">Trocar meu PIN / senha</button><button class="btn" id="mSair">Sair (todos os apps)</button></div><p class="suave peq">Comanda v${VERSAO} de ${window.APP_DATA}</p>`);
   $('#mAvisos', m.el).onclick = () => { m.fechar(); configurarAvisos(); };
   if ($('#mCasa', m.el)) $('#mCasa', m.el).onclick = () => { m.fechar(); meusDaCasa(); };
   if ($('#mImpr', m.el)) $('#mImpr', m.el).onclick = () => { m.fechar(); configurarImpressao(); };
@@ -593,12 +600,29 @@ function desenharFila() {
   $$('#fila [data-id]').forEach(x => { x.onclick = () => abrirComanda(x.dataset.id, {}).catch(e => toast(e.message, 'erro')); });
 }
 async function abrirComanda(id, op) {
-  $('#det').innerHTML = '<p class="vazio">Abrindo…</p>';
+  // 1.17.0: a comanda aparece na hora com o que veio na lista; o servidor confirma por trás (trava do caixa) e só então libera os botões
+  const vez = S.abrindo = {}, item = S.lista.find(c => c.Id === id), pre = S.atual && S.atual.Id === id ? S.atual : item && item.Det;
   document.body.classList.add('vendo-det');
-  const ci = cfgImpr(); const j = await api('abrir', { id, ...op, impDestino: ci.destino === 'POSTO' ? '' : ci.destino, impAgente: ci.agente || '', impImpressora: ci.impressora || '', impFormato: ci.formato === 'POSTO' ? '' : ci.formato });
+  if (pre) { S.atual = pre; desenharFila(); desenharDetalhe(pre); $$('#det .acoes button, #det .sugestao button').forEach(b => { b.disabled = true; }); $('#det .quadro-status').insertAdjacentHTML('beforeend', ' <span class="peq suave" id="dConfirma">confirmando…</span>'); }
+  else $('#det').innerHTML = '<p class="vazio">Abrindo…</p>';
+  let j; try { j = await abrirNoServidor(id, op); } catch (e) { if (S.abrindo === vez) { S.atual = null; $('#det').innerHTML = `<p class="vazio">${esc(e.message)}</p>`; desenharFila(); } throw e; }
+  if (S.abrindo !== vez) return;   // já clicou em outra
+  const cod = $('#dCod') && $('#dCod').value, nome = $('#dCodNome') && $('#dCodNome').value, foco = document.activeElement && document.activeElement.id, rol = $('#det').scrollTop;
+  mostrarAberta(id, op, j);
+  if (cod && $('#dCod')) $('#dCod').value = cod; if (nome && $('#dCodNome')) $('#dCodNome').value = nome; if ((foco === 'dCod' || foco === 'dCodNome') && $('#' + foco)) $('#' + foco).focus(); $('#det').scrollTop = rol;
+}
+function atualizarNaLista(c) {
+  const x = (S.lista || []).find(k => k.Id === c.Id); if (!x) return;
+  Object.assign(x, { Status: c.Status, CaixaNome: c.CaixaNome, Impressa: c.Impressa, AtendimentoEm: c.AtendimentoEm, ConcluidaEm: c.ConcluidaEm, Cupom: c.Cupom, Pendencia: c.Status === 'PENDENTE' ? ((c.Historico || []).filter(h => h.e === 'Pendente').pop() || {}).t || '' : '' });
+  if (ABERTOS.includes(c.Status)) x.Det = c; else delete x.Det;
+}
+function abrirNoServidor(id, op) {
+  const ci = cfgImpr(); return api('abrir', { id, ...op, impDestino: ci.destino === 'POSTO' ? '' : ci.destino, impAgente: ci.agente || '', impImpressora: ci.impressora || '', impFormato: ci.formato === 'POSTO' ? '' : ci.formato });
+}
+function mostrarAberta(id, op, j) {
   S.atual = j.comanda;
   if (j.ocupada && !op.assumir) { desenharDetalhe(j.comanda, j.ocupada); return; }
-  const i = S.lista.findIndex(c => c.Id === id); if (i >= 0) Object.assign(S.lista[i], { Status: j.comanda.Status, CaixaNome: j.comanda.CaixaNome, Impressa: j.comanda.Impressa });
+  const i = S.lista.findIndex(c => c.Id === id); if (i >= 0) atualizarNaLista(j.comanda);
   desenharFila();
   desenharDetalhe(j.comanda);
   if (j.impressao) toast(j.impressao.ok ? j.impressao.msg : j.impressao.erro, j.impressao.ok ? '' : 'erro');
@@ -638,7 +662,7 @@ function desenharDetalhe(c, ocupada) {
     </div>
     <details class="hist"><summary>Histórico${nivel() >= 3 ? ' e cópias' : ''}</summary><ul>${(c.Historico || []).map(h => `<li>${hora(h.h)} – ${esc(h.u)}: ${esc(h.e)}${h.t ? ' – ' + esc(h.t) : ''}</li>`).join('')}</ul>
       ${nivel() >= 3 && (c.Copias || []).length ? `<p class="peq"><b>Copiado:</b> ${(c.Copias || []).map(x => `${hora(x.h)} ${esc(x.u)} ${esc(x.c)}`).join(' · ')}</p>` : ''}</details>`;
-  const id = c.Id, acao = (nome, dados, msg) => async e => ocupado(e.currentTarget || e.target.closest('button'), async () => { const j = await api(nome, { id, ...dados }); S.atual = j.comanda; if (msg) toast(msg + (j.estoque ? ' ' + j.estoque : '')); if (j.estoqueErro) setTimeout(() => toast(j.estoqueErro, 'erro'), 3300); await telaFila(true); });
+  const id = c.Id, acao = (nome, dados, msg) => async e => ocupado(e.currentTarget || e.target.closest('button'), async () => { copiaEnviar(); const j = await api(nome, { id, ...dados }); S.atual = j.comanda; atualizarNaLista(j.comanda); desenharFila(); desenharDetalhe(j.comanda); if (msg) toast(msg + (j.estoque ? ' ' + j.estoque : '')); if (j.estoqueErro) setTimeout(() => toast(j.estoqueErro, 'erro'), 3300); telaFila(true, true).catch(() => {}); });   // 1.17.0: já mostra o resultado; a lista confere por trás
   $('#dVolta').onclick = () => { document.body.classList.remove('vendo-det'); S.atual = null; desenharFila(); };
   $$('#det [data-cp]').forEach(b => { b.onclick = () => copiarTexto(b.dataset.cp, id, b.dataset.campo); });
   if ($('#dAssumir')) $('#dAssumir').onclick = e => ocupado(e.currentTarget, () => abrirComanda(id, { assumir: true, atender: true }));
@@ -1477,6 +1501,8 @@ async function meusDaCasa() {
 /* 1.16.0: dentro do painel do Banho a tela ocupa a largura toda, avisa quantas comandas esperam e Esc minimiza */
 const EMBUTIDO = window.self !== window.top;
 const aoPainel = m => { if (EMBUTIDO) try { window.parent.postMessage(m, location.origin); } catch (e) { } };
+window.CREDITO_DENTRO = true; window.APP_DATA = '27/12/2026';   // data desta versão: mudar junto com VERSAO
+//   // "Desenvolvido por J.Magno" aparece também na janela do Banho
 if (EMBUTIDO) { document.documentElement.classList.add('embutido'); document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('.modal-fundo')) aoPainel({ pich: 'minimizar' }); }, true); }
 /* ============ INÍCIO ============ */
 /* Voltar para a aba: só atualiza a lista em silêncio (não reabre a comanda nem mostra "Abrindo…"), no máximo a cada 30 s. */
@@ -1519,22 +1545,39 @@ function modulosBarras(v) {
     return { m: m + '101', tipo: 'EAN-8' };
   }
   if (!v || /[^\x20-\x7e]/.test(v)) return null;
-  // Code 128: só números com tamanho par usa o conjunto C (mais curto); senão, conjunto B
-  let vals;
-  if (/^\d+$/.test(v) && v.length % 2 === 0) { vals = [105]; for (let i = 0; i < v.length; i += 2) vals.push(+v.substr(i, 2)); }
-  else { vals = [104]; for (const ch of v) vals.push(ch.charCodeAt(0) - 32); }
+  // Code 128: conjunto B para letras/símbolos e C para cada trecho de números (o 2*789… fica bem mais curto)
+  const vals = vals128_(v);
   let soma = vals[0]; for (let i = 1; i < vals.length; i++) soma += vals[i] * i;
   vals.push(soma % 103, 106);
   let m = '';
   vals.forEach(x => { [...C128[x]].forEach((w, k) => { m += (k % 2 ? '0' : '1').repeat(+w); }); });
   return { m, tipo: 'Code 128' };
 }
+function vals128_(v) {
+  const out = []; let i = 0, set = '';
+  const digs = k => { let n = 0; while (k + n < v.length && /\d/.test(v[k + n])) n++; return n; };
+  while (i < v.length) {
+    let n = digs(i);
+    if (n >= 4 || (n >= 2 && n % 2 === 0 && i + n === v.length && set === 'C')) {
+      if (n % 2) { if (set !== 'B') { out.push(set ? 100 : 104); set = 'B'; } out.push(v.charCodeAt(i) - 32); i++; n--; }
+      if (set !== 'C') { out.push(set ? 99 : 105); set = 'C'; }
+      for (let j = 0; j < n; j += 2) out.push(+v.substr(i + j, 2));
+      i += n;
+    } else {
+      if (set !== 'B') { out.push(set ? 100 : 104); set = 'B'; }
+      out.push(v.charCodeAt(i) - 32); i++;
+    }
+  }
+  return out;
+}
 /** SVG do código de barras. largura em px (tela) ou mm (impressão, com unidade 'mm'). */
 function svgBarras(v, { alt = 46, larg = 260, un = 'px', texto = true } = {}) {
   const r = modulosBarras(v);
   if (!r) return '';
   const q = 10, n = r.m.length + q * 2, k = n / 115, fs = 11 * k, tx = texto ? fs * 1.2 : 0;
-  alt = alt * k; const H = alt + tx;
+  // cada barra com largura inteira (2 pontos na tela; 0,125 mm = 1 ponto na térmica, mínimo 2): sem isso o 2*789… sai espremido e o leitor não lê
+  const alto = larg / n; if (un === 'px') larg = n * Math.max(2, Math.round(larg / n)); else larg = larg >= 50 ? n * 0.125 * Math.max(2, Math.floor(larg / n / 0.125)) : Math.max(larg, n * 0.25);
+  alt = alt * k * alto * n / larg; const H = alt + tx;
   let x = q, rects = '';
   r.m.replace(/1+|0+/g, s => { if (s[0] === '1') rects += `<rect x="${x}" y="0" width="${s.length}" height="${alt}"/>`; x += s.length; return s; });
   const num = texto ? `<text x="${n / 2}" y="${alt + fs}" text-anchor="middle" font-family="Consolas,'Courier New',monospace" font-size="${fs}" font-weight="700" textLength="${Math.min(n - 8 * k, String(v).length * 8.5 * k)}" lengthAdjust="spacingAndGlyphs">${String(v).replace(/[<&>]/g, '')}</text>` : '';
