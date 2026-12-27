@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.15.1';
+const VERSAO_SERVIDOR = '1.16.0';
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -50,7 +50,7 @@ function med_(n) { if (MED_) MED_.push(n + ':' + (Date.now() - MED_.t0)); }
 function rotear_(req) {
   memoNovo_();
   MED_ = req && req.medir ? Object.assign([], { t0: Date.now() }) : null;
-  const r = rotear0_(req);
+  const r = rotear0_(req); try { confirmarGravacao_(); } catch (e) { }
   if (MED_ && r && typeof r === 'object') { med_('fim'); r._ms = MED_.join(' '); }
   return r;
 }
@@ -383,10 +383,10 @@ function instalarSincronizacaoDiaria() {
 let SS_ = null;
 function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
 /* v1.10.0 – desempenho: cada aba é lida uma vez por pedido (MEMO_). A trava (comTrava_) limpa as leituras para gravar sempre com dados frescos. */
-let MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null };
-function memoNovo_() { MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null }; }
+let MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null, sujas: {} };
+function memoNovo_() { MEMO_ = { sh: {}, cab: {}, vals: {}, cfg: null, sujas: {} }; }
 function inval_(nome) {
-  if (ABAS_VCACHE.indexOf(nome) >= 0) { try { const cc = CacheService.getScriptCache(); cc.put('tabv_' + nome, Date.now().toString(36) + Math.random().toString(36).slice(2, 6), 21600); cc.remove('tab_' + nome); } catch (e) { } } Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
+  if (ABAS_VCACHE.indexOf(nome) >= 0) { if (MEMO_.sujas) MEMO_.sujas[nome] = 1; try { const cc = CacheService.getScriptCache(); cc.put('tabv_' + nome, Date.now().toString(36) + Math.random().toString(36).slice(2, 6), 21600); cc.remove('tab_' + nome); } catch (e) { } } Object.keys(MEMO_.vals).forEach(k => { if (k.split('|')[0] === nome) delete MEMO_.vals[k]; }); if (nome === 'Config') MEMO_.cfg = null; }
 /* Versão do posto (CacheService): muda a cada gravação de comanda, mensagem, rascunho ou posto. O app manda a última que viu;
    se não mudou, "novidades" responde na hora sem abrir a planilha. */
 const ABAS_VERSAO = ['Comandas', 'Mensagens', 'Postos'];
@@ -400,7 +400,7 @@ function verDo_(u, cod) { return NIVEL[u.Perfil] >= 2 ? verPosto_(cod) + '.' + v
 /* Abas pequenas que mudam pouco ficam também no CacheService (10 min); gravar nelas apaga o cache. */
 const ABAS_CACHE = ['Postos', 'Config', 'Usuarios', 'Produtos'];
 /* 1.15.0: também as abas que todo pedido lê (com arquivamento diário, ficam pequenas). Toda gravação passa por gravar_/anexarLinhas_/moverLinhas_, que trocam a versão. */
-const ABAS_VCACHE = ABAS_CACHE.concat(['Comandas', 'Mensagens', 'Rascunhos']);
+const ABAS_VCACHE = ABAS_CACHE.concat(['Comandas', 'Mensagens', 'Rascunhos', 'Clientes']);   // 1.16.0: Clientes também (levava ~0,8 s)
 function aba_(nome) {
   if (MEMO_.sh[nome]) return MEMO_.sh[nome];
   const s = ss_();
@@ -539,12 +539,18 @@ function setConfig_(k, v) {
   const l = ler_('Config').find(r => r.Chave === k);
   gravar_('Config', l ? Object.assign(l, { Valor: v }) : { Chave: k, Valor: v });
 }
+function confirmarGravacao_() {
+  const l = Object.keys(MEMO_.sujas || {}); if (!l.length) return;
+  SpreadsheetApp.flush(); const cc = CacheService.getScriptCache(), o = {};
+  l.forEach(n => { o['tabv_' + n] = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }); cc.putAll(o, 21600); MEMO_.sujas = {};
+}
 function comTrava_(fn) {
   const lk = LockService.getScriptLock();
   lk.waitLock(25000);
   const cfg = MEMO_.cfg; MEMO_.vals = {}; MEMO_.cfg = cfg;
   const f0 = MEMO_.fresco; MEMO_.fresco = true;   // 1.15.0: dentro da trava, Comandas/Mensagens/Rascunhos vêm da planilha (linha certa mesmo se alguém mexeu à mão)
-  try { return fn(); } finally { MEMO_.fresco = f0; lk.releaseLock(); }
+  // 1.16.0: confirma na planilha antes de soltar a trava e troca a versão de novo (ninguém guarda cópia de antes da gravação)
+  try { return fn(); } finally { try { confirmarGravacao_(); } catch (e) { } MEMO_.fresco = f0; lk.releaseLock(); }
 }
 
 /* ================= UTIL ================= */
@@ -877,7 +883,9 @@ function obsExtra_(u, posto, req) {
 function fila_(u, posto, req) {
   const dia = req.data || hoje_();
   const l = ler_('Comandas', LINHAS_RECENTES).filter(k => k.Posto === posto.Codigo && (k.Data === dia || ABERTOS.indexOf(k.Status) >= 0));
-  return { ok: true, lista: l.reverse().map(k => resumo_(k)), posto: pubPosto_(posto) };
+  // 1.16.0: as abertas já vão com os dados completos (Det): o caixa clica e a comanda aparece na hora; o "abrir" confirma por trás
+  let n = 0; const det = NIVEL[u.Perfil] >= 2;
+  return { ok: true, lista: l.reverse().map(k => { const r = resumo_(k); if (det && ABERTOS.indexOf(k.Status) >= 0 && n++ < 60) r.Det = detalhe_(k, u, posto); return r; }), posto: pubPosto_(posto) };
 }
 function resumo_(k) {
   return {
@@ -924,7 +932,9 @@ function abrir_(u, posto, req) {
 }
 function clienteDe_(c) {
   const cod = c.ClienteCodigo || (c.Sugestao && c.Sugestao.Codigo);
-  return cod ? ler_('Clientes').find(x => x.Codigo === cod) || null : null;
+  if (!cod) return null;
+  const f = MEMO_.fresco, tem = !!MEMO_.vals['Clientes|cache']; MEMO_.fresco = false;   // só leitura: pode vir do cache mesmo dentro da trava
+  try { return ler_('Clientes').find(x => x.Codigo === cod) || null; } finally { MEMO_.fresco = f; if (f && !tem) delete MEMO_.vals['Clientes|cache']; }
 }
 function detalhe_(c, u, posto) {
   const o = pubComanda_(c, u);
@@ -936,7 +946,7 @@ function copiou_(u, posto, req) {
   return comTrava_(() => {
     const c = acharComanda_(req.id);
     if (!c) return { erro: 'Comanda não encontrada.' };
-    c.Copias.push({ h: agora_(), u: u.Nome, c: txt_(req.campo, 60) });
+    (Array.isArray(req.campos) ? req.campos.slice(0, 40) : [req.campo]).forEach(x => c.Copias.push({ h: agora_(), u: u.Nome, c: txt_(x, 60) }));   // 1.16.0: várias cópias num pedido só
     if (c.Copias.length > 80) c.Copias = c.Copias.slice(-80);
     gravar_('Comandas', c);
     return { ok: true };
