@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.17.0'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.18.0'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -170,12 +170,12 @@ function sair(expirou) {
 
 /* ============ ESTRUTURA ============ */
 function V(html) { $('#v').innerHTML = html; window.scrollTo(0, 0); }
-/** Líder e gerente também abastecem (com o cartão do frentista) e fazem comanda. */
-function fazComanda() { const p = (S.user || {}).Perfil; return p === 'FRENTISTA' || ((p === 'LIDER' || p === 'GERENTE') && !(S.posto && S.posto.LiderComanda === false)); }
+/** 1.18.0 (José, 27/12): todos fazem comanda. Gerente e administrador sempre; caixa e líder seguem o liga/desliga de Ajustes › Posto (nasce ligado). */
+function fazComanda() { const p = (S.user || {}).Perfil; return ['FRENTISTA', 'GERENTE', 'ADMIN'].includes(p) || ((p === 'LIDER' || p === 'CAIXA') && !(S.posto && S.posto.LiderComanda === false)); }
 function abas() {
   const p = (S.user || {}).Perfil;
   if (p === 'FRENTISTA') { const n = (S.posto && S.posto.MaxRascunhos) || 2; return Array.from({ length: n }, (_, i) => ['c' + (i + 1), '📝', n > 2 ? 'Cmd ' + (i + 1) : 'Comanda ' + (i + 1)]).concat([['status', '📋', 'Status'], ['chat', '💬', 'Chat']]); }
-  const l = [['fila', '🧾', 'Comandas'], ['abast', '⛽', 'Abastecendo']].concat(fazComanda() ? [['c1', '📝', 'Fazer'], ['status', '📋', 'Minhas']] : []).concat([['chat', '💬', 'Chat']]);
+  const l = [['fila', '🧾', 'Comandas']].concat(fazComanda() ? [['c1', '📝', 'Fazer']] : [], [['abast', '⛽', 'Abastecendo']], fazComanda() ? [['status', '📋', 'Minhas']] : []).concat([['chat', '💬', 'Chat']]);
   if (nivel() >= 3) l.push(['precos', '💲', 'Preços']);
   if (nivel() >= 3) l.push(['painel', '📊', 'Painel']);
   if (nivel() >= 3) l.push(['ajustes', '⚙️', 'Ajustes']);
@@ -331,6 +331,9 @@ const chaveRasc = k => `cmd_rasc_${S.user.Login}_${k}`;
 const novoRasc = () => ({ placa: '', km: '', motorista: '', empresa: '', ab: [], ar: [], pr: [], obs: '', fotos: [], idLocal: Date.now().toString(36) + Math.random().toString(36).slice(2, 7) });
 const lerRasc = k => { const r = S.user && ls(chaveRasc(k)); return r && r.ab ? r : novoRasc(); };
 const temConteudo = r => !!(r && ((r.fotos || []).length || r.placa || r.km || r.motorista || r.empresa || r.ab.length || r.ar.length || r.pr.length || r.obs));
+/** 1.18.0: preço de venda sempre com a data da última atualização; passou da validade do posto, aparece em alerta para conferir. */
+const precoEmTxt = p => p && p.PrecoEm ? `atualizado ${dataBR(p.PrecoEm).slice(0, 5)} ${hora(p.PrecoEm)}` : 'sem data';
+const precoVelho = p => p && p.Preco !== '' && p.Preco != null ? `<b class="preco-velho">${esc(brl(p.Preco))}</b><br><span class="peq preco-velho">⚠ ${precoEmTxt(p)}: confira</span>` : '<span class="suave peq">sem preço</span>';
 const precoValido = p => p && p.Preco !== '' && p.Preco != null && p.PrecoEm && (agoraMs() - isoMs(p.PrecoEm)) / 3600000 <= ((S.posto || {}).PrecoValidadeHoras || 24);
 function acharBico(n) {
   const p = S.posto || {}, alvo = String(n).trim().replace(/^0+/, '');
@@ -421,7 +424,7 @@ function telaComanda(k) {
       const cad = S.produtos.find(p => p.Codigo === x.codigo), ok = precoValido(cad);
       return `<div class="item"><div class="item-cab"><span><b>${esc(x.nome)}</b><br><span class="suave peq">cód. ${esc(x.codigo || '—')}</span></span><button class="btn-link rm" data-rmpr="${i}" aria-label="Remover">×</button></div>
       <div class="dupla"><label>Quantidade<span class="passo"><button type="button" data-menos="${i}">−</button><input data-prq="${i}" inputmode="decimal" value="${esc(qtd(x.qtd))}"><button type="button" data-mais="${i}">+</button></span></label>
-      <label>Preço un.${ok ? `<span class="preco">${esc(brl(cad.Preco))}<small>atualizado ${dataBR(cad.PrecoEm).slice(0, 5)} ${hora(cad.PrecoEm)}</small></span>` : `<input data-prp="${i}" inputmode="decimal" placeholder="${cad && cad.Preco ? 'desatualizado – digite' : 'digite o preço'}" value="${esc(x.precoDigitado ? qtd(x.preco) : '')}">`}</label></div>
+      <label>Preço un.${ok ? `<span class="preco">${esc(brl(cad.Preco))}<small>atualizado ${dataBR(cad.PrecoEm).slice(0, 5)} ${hora(cad.PrecoEm)}</small></span>` : `<input data-prp="${i}" inputmode="decimal" placeholder="${cad && cad.Preco ? 'desatualizado – digite' : 'digite o preço'}" value="${esc(x.precoDigitado ? qtd(x.preco) : '')}">${cad && cad.Preco ? `<small class="preco-velho">último: ${esc(brl(cad.Preco))} · ${precoEmTxt(cad)}</small>` : ''}`}</label></div>
       <label>De quem é a venda<select data-prv="${i}">${opcoesVendedor(x.vendedor)}</select></label>
       ${num(x.qtd) > 1 && !x.vendedor ? `<button class="btn-link peq" data-div="${i}">Dividir com outro vendedor</button>` : ''}</div>`;
     }).join('');
@@ -444,7 +447,7 @@ function telaComanda(k) {
     const q = norm(busca.value);
     if (q.length < 2) { $('#cRes').innerHTML = ''; return []; }
     const l = S.produtos.filter(x => x._n.includes(q) || String(x.Barras || '').includes(busca.value.trim())).slice(0, 8);
-    $('#cRes').innerHTML = l.length ? `<div class="resultados">${l.map((x, i) => `<button data-i="${i}"><span><b>${esc(x.Nome)}</b><br><span class="suave peq">${esc(x.Codigo)}${estTxt(x)}</span></span><span class="r">${precoValido(x) ? `<b>${esc(brl(x.Preco))}</b><br><span class="suave peq">${dataBR(x.PrecoEm).slice(0, 5)} ${hora(x.PrecoEm)}</span>` : '<span class="suave peq">sem preço atual</span>'}</span></button>`).join('')}</div>` : `<p class="suave peq">Não achei no cadastro. <button class="btn-link" id="cAvulso">Adicionar "${esc(busca.value.trim())}" assim mesmo</button></p>`;
+    $('#cRes').innerHTML = l.length ? `<div class="resultados">${l.map((x, i) => `<button data-i="${i}"><span><b>${esc(x.Nome)}</b><br><span class="suave peq">${esc(x.Codigo)}${estTxt(x)}</span></span><span class="r">${precoValido(x) ? `<b>${esc(brl(x.Preco))}</b><br><span class="suave peq">${precoEmTxt(x)}</span>` : precoVelho(x)}</span></button>`).join('')}</div>` : `<p class="suave peq">Não achei no cadastro. <button class="btn-link" id="cAvulso">Adicionar "${esc(busca.value.trim())}" assim mesmo</button></p>`;
     $$('#cRes [data-i]').forEach(b => { b.onclick = () => { addProd(l[+b.dataset.i]); busca.value = ''; $('#cRes').innerHTML = ''; }; });
     if ($('#cAvulso')) $('#cAvulso').onclick = () => { r.pr.push({ codigo: '', nome: busca.value.trim(), barras: '', qtd: '1', vendedor: '', preco: '', precoDigitado: false }); busca.value = ''; $('#cRes').innerHTML = ''; guardar(); desenharPr(); };
     return l;
@@ -512,14 +515,21 @@ async function telaStatus() {
   if (j.posto) S.posto = j.posto;
   const l = j.lista.sort((a, b) => (ABERTOS.includes(b.Status) - ABERTOS.includes(a.Status)) || (ABERTOS.includes(a.Status) ? a.CriadoEm.localeCompare(b.CriadoEm) : b.CriadoEm.localeCompare(a.CriadoEm)));
   const cont = s => l.filter(c => s.includes(c.Status)).length;
-  const saida = lerSaida();
+  const saida = lerSaida(), abs = j.abertas || [];
   V(`<div class="cab"><h1>Minhas comandas</h1><button class="btn btn-peq" id="sAt">↻ Atualizar</button></div>
     ${saida.length ? `<div class="bloco aguardando"><div class="cab"><h2>📤 Aguardando internet (${saida.length})</h2><button class="btn btn-peq btn-oleo" id="sEnv">Enviar agora</button></div>
       ${saida.map(x => `<div class="card amarelo"><b>${x.dados.placa ? esc(fmtPlaca(x.dados.placa)) : 'sem placa'}</b> <span class="selo oleo">⏳ não chegou ao caixa</span><br><span class="peq suave">feita ${new Date(x.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · ${x.dados.abastecimentos.length} abast. · ${x.dados.produtos.length} prod. · ${x.tent ? x.tent + ' tentativa(s), última ' + new Date(x.ult).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'aguardando conexão'}</span></div>`).join('')}
       <p class="peq suave">Sobe sozinha quando a internet voltar (Wi-Fi ou dados). Não feche sem internet por muito tempo.</p></div>` : ''}
     <div class="kpis">${kpi('Aguardando', cont(['ENVIADA']))}${kpi('Em atendimento', cont(['EM_ATENDIMENTO']))}${kpi('Pendentes', cont(['PENDENTE']))}${kpi('Concluídas hoje', cont(['CONCLUIDA']))}</div>
     ${semRede ? '<p class="aviso-pend">📵 Sem internet: mostrando a última lista salva.</p>' : ''}<p class="suave peq">Atualizado às ${hora(new Date(agoraMs()).toISOString())}. A lista atualiza quando você toca em Atualizar ou muda de aba.</p>
-    ${l.length ? `<ul class="cards">${l.map(cardFrentista).join('')}</ul>` : '<p class="vazio">Nenhuma comanda hoje.</p>'}`);
+    ${l.length ? `<ul class="cards">${l.map(cardFrentista).join('')}</ul>` : '<p class="vazio">Nenhuma comanda hoje.</p>'}
+    ${abs.length ? `<div class="cab" style="margin-top:1rem"><h2>Abertas do posto (${abs.length})</h2></div><p class="suave peq">Comandas dos colegas. Toque em Adicionar para pôr seu abastecimento ou produto.</p><input id="sAb" type="search" placeholder="Placa, bico, nº ou nome" aria-label="Procurar nas abertas do posto"><ul class="cards" id="sAbL"></ul>` : ''}`);
+  if (abs.length) {
+    const pinta = () => { const q = $('#sAb').value.trim().toUpperCase().replace(/[^A-Z0-9À-Ú ]/g, ''); const f = abs.filter(c => !q || (c.bicos || []).map(String).includes(q) || String(c.Numero) === q || String(c.Placa || '').toUpperCase().includes(q.replace(/ /g, '')) || String(c.FrentistaNome || '').toUpperCase().includes(q));
+      $('#sAbL').innerHTML = f.map(c => `<li class="card ${corTempo(c)}"><div class="card-cab">${(c.bicos || []).map(b => `<span class="bico-num">${esc(b)}</span>`).join('')}<span class="ncmd">${nCmd(c.Numero)}</span>${c.Placa ? `<span class="placa mini">${esc(fmtPlaca(c.Placa))}</span>` : ''}<span class="cresce"></span>${selo(c.Status)}</div><p class="peq">👤 ${esc(c.FrentistaNome)} · ${hora(c.CriadoEm)} · ${c.itens} ${c.itens === 1 ? 'item' : 'itens'}</p><div class="botoes"><button class="btn btn-peq btn-oleo" data-addp="${esc(c.Id)}">+ Adicionar</button></div></li>`).join('') || '<li class="vazio">Nada encontrado.</li>';
+      $$('[data-addp]').forEach(b => { b.onclick = () => adicionarNaComanda(abs.find(c => c.Id === b.dataset.addp)); }); };
+    $('#sAb').oninput = pinta; pinta();
+  }
   $('#sAt').onclick = () => telaStatus();
   if ($('#sEnv')) $('#sEnv').onclick = e => ocupado(e.currentTarget, async () => { const n = await enviarSaida(); toast(n ? n + ' comanda(s) enviada(s) ao caixa.' : 'Ainda sem conexão.', n ? '' : 'erro'); telaStatus(); });
   $$('[data-obs]').forEach(b => { b.onclick = async () => { const t = await perguntarTexto('Observação extra', 'O que acrescentar? (o que já foi enviado não muda)', { botao: 'Enviar' }); if (!t) return; await ocupado(b, async () => { await api('obsExtra', { id: b.dataset.obs, texto: t }); toast('Observação enviada.'); telaStatus(); }); }; });
@@ -646,7 +656,7 @@ function desenharDetalhe(c, ocupada) {
         <div class="linha-busca"><input id="dCod" inputmode="numeric" placeholder="Código do cliente" value="${esc(cli ? cli.Codigo : '')}"><input id="dCodNome" placeholder="Nome (só se for cadastro novo)"><button class="btn btn-peq btn-oleo" id="dConf">${cli && cli.confirmado ? 'Trocar' : 'Confirmar'}</button>${cli && !cli.confirmado ? '<button class="btn btn-peq" id="dNao">Não é</button>' : ''}</div>
       </div>
       <div class="campos-cp">${campos.map(([r, v]) => `<div class="cp"><span class="rot">${esc(r)}</span><span class="val">${v ? esc(r === 'Placa' ? fmtPlaca(v) : v) : '<span class="suave">—</span>'}</span>${v ? `<button class="btn btn-peq ${copiados.has(r) ? 'copiado' : ''}" data-cp="${esc(v)}" data-campo="${esc(r)}">Copiar</button>` : '<span></span>'}</div>`).join('')}</div>
-      ${avisoPix()}${porVendedorHtml(c)}${itensHtml(c, true)}${precosHtml((c.Abastecimentos || []).map(a => a.produto).concat((c.Arla || []).map(a => a.produto || 'ARLA')))}
+      ${avisoPix()}${porVendedorHtml(c)}${itensHtml(c, true)}${ab ? '<p><button class="btn btn-peq" id="dAdd">➕ Adicionar abastecimento ou produto</button></p>' : ''}${precosHtml((c.Abastecimentos || []).map(a => a.produto).concat((c.Arla || []).map(a => a.produto || 'ARLA')))}
       ${c.Obs || (c.ObsExtras || []).length ? `<div class="obs"><b>Obs.:</b> ${esc(c.Obs)}${(c.ObsExtras || []).map(o => `<p class="peq">+ ${hora(o.h)} ${esc(o.u)}${o.para ? ' → ' + esc(NOME_PARA[o.para] || o.para) : ''}: ${esc(o.t)}</p>`).join('')}</div>` : ''}
     </div>
     <div class="botoes acoes">
@@ -674,6 +684,7 @@ function desenharDetalhe(c, ocupada) {
   if ($('#dPend')) $('#dPend').onclick = async e => { const t = await perguntarTexto('Pendência', 'O que aconteceu? (todos serão avisados no chat)', { botao: 'Marcar pendente' }); if (t) acao('pendente', { obs: t }, 'Marcada como pendente.')(e); };
   if ($('#dConc')) $('#dConc').onclick = async e => { const ob = !!S.posto.CupomObrigatorio; const t = await perguntarTexto('Concluir comanda', 'Nº do cupom no B2Click' + (ob ? '' : ' (opcional – pode deixar em branco)'), { obrig: ob, area: false, numerico: true, botao: '✔ Concluir' }); if (t !== null) acao('concluir', { cupom: t }, `Comanda concluída.`)(e); };
   if ($('#dCanc')) $('#dCanc').onclick = async e => { const t = await perguntarTexto('Cancelar comanda', 'Motivo do cancelamento', { botao: 'Cancelar comanda' }); if (t) acao('cancelar', { motivo: t }, 'Comanda cancelada.')(e); };
+  if ($('#dAdd')) $('#dAdd').onclick = () => adicionarNaComanda(c);
   $('#dObs').onclick = () => obsComanda(c);
   $('#dImpr').onclick = e => ocupado(e.currentTarget, () => imprimirComanda(id, false));
   $('#dMsg').onclick = () => { S.chatComanda = c; ir('chat'); };
@@ -742,6 +753,9 @@ function imprimirNoNavegador(html, id) {
 }
 
 /* ============ CHAT ============ */
+const CHATV = { t: 0, html: '', atualiza: null };
+/** Chat aberto na tela: confere a cada 2 s (resposta curta do servidor quando nada mudou). Fora do chat, o ritmo normal do posto. */
+function chatRapido() { clearTimeout(CHATV.t); CHATV.t = setTimeout(async () => { if (S.tela !== 'chat' || !S.token) return; if (!document.hidden) { try { await vigiar(); } catch (e) { } } chatRapido(); }, 2000); }
 async function telaChat() {
   ls('cmd_tela_' + S.user.Login, 'chat');
   V('<p class="vazio">Carregando mensagens…</p>');
@@ -750,10 +764,11 @@ async function telaChat() {
   const pessoas = j.pessoas || [];
   const nomePara = p => (NOME_PARA[p] || (p.startsWith('U:') ? ((pessoas.find(x => 'U:' + x.Login === p) || {}).Nome || p.slice(2)) : p));
   const ck = S.chatComanda;
-  V(`<div class="cab"><h1>Chat</h1><button class="btn btn-peq" id="mAt">↻ Atualizar</button></div>
-    <div class="chat" id="chatL">${j.lista.length ? j.lista.map(m => `<div class="msg ${m.Minha ? 'minha' : ''} ${m.Nova ? 'nova' : ''}"><div class="msg-cab"><b>${esc(m.Minha ? 'Você' : m.DeNome)}</b> <span class="suave">${esc(NOME_PERFIL[m.DePerfil] || '')} → ${esc(nomePara(m.Para))}</span> <span class="suave">${dataBR(m.Data) !== dataBR(new Date(agoraMs()).toISOString()) ? dataBR(m.Data) + ' ' : ''}${hora(m.Data)}</span></div>
+  const lista = j => j.lista.length ? j.lista.map(m => `<div class="msg ${m.Minha ? 'minha' : ''} ${m.Nova ? 'nova' : ''}"><div class="msg-cab"><b>${esc(m.Minha ? 'Você' : m.DeNome)}</b> <span class="suave">${esc(NOME_PERFIL[m.DePerfil] || '')} → ${esc(nomePara(m.Para))}</span> <span class="suave">${dataBR(m.Data) !== dataBR(new Date(agoraMs()).toISOString()) ? dataBR(m.Data) + ' ' : ''}${hora(m.Data)}</span></div>
       ${m.ComandaNum ? `<span class="selo azul">comanda ${nCmd(m.ComandaNum)}</span> ` : ''}${esc(m.Texto)}
-      ${!m.Minha ? (m.ComandaId && m.Para === 'COMANDA' ? `<button class="btn-link peq" data-respc="${esc(m.ComandaId)}" data-num="${esc(m.ComandaNum)}">Responder na comanda</button>` : `<button class="btn-link peq" data-resp="${esc(m.De)}" data-nome="${esc(m.DeNome)}">Responder</button>`) : ''}</div>`).join('') : '<p class="vazio">Nenhuma mensagem.</p>'}</div>
+      ${!m.Minha ? (m.ComandaId && m.Para === 'COMANDA' ? `<button class="btn-link peq" data-respc="${esc(m.ComandaId)}" data-num="${esc(m.ComandaNum)}">Responder na comanda</button>` : `<button class="btn-link peq" data-resp="${esc(m.De)}" data-nome="${esc(m.DeNome)}">Responder</button>`) : ''}</div>`).join('') : '<p class="vazio">Nenhuma mensagem.</p>';
+  V(`<div class="cab"><h1>Chat</h1><button class="btn btn-peq" id="mAt">↻ Atualizar</button></div>
+    <div class="chat" id="chatL">${lista(j)}</div>
     <div class="bloco compor">
       ${ck ? `<p class="peq"><span class="selo azul">comanda ${nCmd(ck.Numero)}</span> <button class="btn-link" id="mTiraC">tirar</button><br>Vai só para o frentista dono da comanda e quem atendeu; o líder de pista acompanha.</p>` : ''}
       <div class="dupla${ck ? ' oculto' : ''}"><label>Para<select id="mPara"><option value="CAIXA">Caixas</option><option value="LIDER_CAIXA">Líder de caixa</option><option value="LIDER_PISTA">Líder de pista</option><option value="LIDER">Líderes (todos)</option><option value="GERENTE">Gerente</option><option value="TODOS">Todos</option>${pessoas.map(p => `<option value="U:${esc(p.Login)}">${esc(p.Nome)} (${esc(NOME_PERFIL[p.Perfil])})</option>`).join('')}</select></label>
@@ -761,15 +776,23 @@ async function telaChat() {
       <textarea id="mTx" rows="2" placeholder="Escreva a mensagem"></textarea>
       <div class="botoes">${temVoz() ? '<button class="btn btn-peq" id="mMic" type="button">🎤 Falar</button>' : ''}<span class="cresce"></span><button class="btn btn-oleo" id="mEnv">Enviar</button></div></div>`);
   const L = $('#chatL'); L.scrollTop = L.scrollHeight;
+  // 1.18.0: mensagens quase na hora com o chat aberto. Troca só a lista: o que a pessoa está escrevendo não se perde.
+  CHATV.atualiza = async () => { const n = await api('mensagens'); if (S.tela !== 'chat' || !L.isConnected) return; const h = lista(n); if (h === CHATV.html) return; const fim = L.scrollHeight - L.scrollTop - L.clientHeight < 80; CHATV.html = h; L.innerHTML = h; ligaResp(); if (fim) L.scrollTop = L.scrollHeight; S.naoLidas = 0; marcarBadge(); };
+  CHATV.html = lista(j); chatRapido();
   $('#mAt').onclick = () => telaChat();
   if ($('#mTiraC')) $('#mTiraC').onclick = () => { S.chatComanda = null; telaChat(); };
   if ($('#mMic')) $('#mMic').onclick = () => ditar($('#mTx'), $('#mMic'));
+  function ligaResp() {
   $$('[data-respc]').forEach(b => { b.onclick = () => { S.chatComanda = { Id: b.dataset.respc, Numero: b.dataset.num }; telaChat(); }; });
   $$('[data-resp]').forEach(b => { b.onclick = () => { const sel = $('#mPara'); if (!$$('option', sel).some(o => o.value === 'U:' + b.dataset.resp)) sel.insertAdjacentHTML('beforeend', `<option value="U:${esc(b.dataset.resp)}">${esc(b.dataset.nome)}</option>`); sel.value = 'U:' + b.dataset.resp; $('#mTx').focus(); }; });
+  }
+  ligaResp();
   $('#mEnv').onclick = e => ocupado(e.currentTarget, async () => {
     const t = $('#mTx').value.trim(); if (!t) throw new Error('Escreva a mensagem.');
-    await api('enviarMensagem', { para: $('#mPara').value, texto: t, comandaId: ck ? ck.Id : '' });
-    S.chatComanda = null; toast('Mensagem enviada.'); telaChat();
+    const para = $('#mPara').value, p = document.createElement('div'); p.className = 'msg minha'; p.innerHTML = `<div class="msg-cab"><b>Você</b> <span class="suave">enviando…</span></div>${esc(t)}`;
+    if ($('.vazio', L)) L.innerHTML = ''; L.appendChild(p); L.scrollTop = L.scrollHeight; $('#mTx').value = '';   // aparece na hora
+    try { await api('enviarMensagem', { para, texto: t, comandaId: ck ? ck.Id : '' }); } catch (e) { p.remove(); if ($('#mTx') && !$('#mTx').value) $('#mTx').value = t; throw e; }
+    if (ck) { S.chatComanda = null; return telaChat(); } CHATV.html = ''; await CHATV.atualiza().catch(() => {});
   });
 }
 
@@ -828,7 +851,8 @@ function ajPosto() {
     <div class="campo"><label for="aRas">Comandas em montagem por frentista</label>${sel('aRas', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], p.MaxRascunhos)}</div>
     <div class="campo"><label for="aPv">Preço do produto vale por (horas)</label><input id="aPv" inputmode="numeric" value="${esc(p.PrecoValidadeHoras)}"></div>
     <div class="campo"><label for="aModoC">Como o frentista preenche</label>${sel('aModoC', [['AMBOS', 'Foto ou digitando (os dois na tela)'], ['FOTO', 'Sempre via foto'], ['MANUAL', 'Sempre manual']], p.ModoComanda)}</div>
-    <div class="campo"><label for="aLc">Líder e gerente fazem comanda</label>${sel('aLc', [['SIM', 'Sim (abastecem com cartão do frentista)'], ['NAO', 'Não']], p.LiderComanda === false ? 'NAO' : 'SIM')}</div>
+    <div class="campo"><label for="aLc">Caixa e líder fazem comanda</label>${sel('aLc', [['SIM', 'Sim (abastecem com cartão do frentista)'], ['NAO', 'Não']], p.LiderComanda === false ? 'NAO' : 'SIM')}</div>
+    <div class="campo"><label for="aAt">Adicionar em qualquer comanda aberta</label>${sel('aAt', [['SIM', 'Sim, todos do posto'], ['NAO', 'Só quem fez e o caixa']], p.AdicionarTodos === false ? 'NAO' : 'SIM')}</div>
     <div class="campo"><label for="aCup">Nº do cupom ao concluir</label>${sel('aCup', [['NAO', 'Opcional'], ['SIM', 'Obrigatório']], p.CupomObrigatorio ? 'SIM' : 'NAO')}</div>
     <div class="campo"><label for="aTol">Tolerância da escala (min)</label><input id="aTol" inputmode="numeric" value="${esc(p.ToleranciaEscalaMin)}"></div>
   </div></div>
@@ -857,7 +881,7 @@ function ajPosto() {
   $('#aSalvar').onclick = e => ocupado(e.currentTarget, async () => {
     const BicosCad = $$('#bTb tr').map(tr => { const o = {}; $$('[data-b]', tr).forEach(x => { o[x.dataset.b] = x.type === 'checkbox' ? x.checked : x.value.trim(); }); return o; }).filter(b => b.bico);
     const semMotivo = BicosCad.find(b => b.lacrado && !b.motivo); if (semMotivo) throw new Error('Informe o motivo do bico ' + semMotivo.bico + ' lacrado.');
-    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value, ModoComanda: $('#aModoC').value, LiderComanda: $('#aLc').value,
+    const dados = { Nome: $('#aNome').value, BicosCad, AlertaAmareloMin: $('#aAm').value, AlertaVermelhoMin: $('#aVm').value, AtualizarSeg: $('#aSeg').value, SomAviso: $('#aSom').value, MaxRascunhos: $('#aRas').value, PrecoValidadeHoras: $('#aPv').value, ToleranciaEscalaMin: $('#aTol').value, CupomObrigatorio: $('#aCup').value, ModoComanda: $('#aModoC').value, LiderComanda: $('#aLc').value, AdicionarTodos: $('#aAt').value,
       ImprimirModo: $('#aModo').value, ImprimirDestino: $('#aDest').value, ImpressaoFormato: $('#aFmt').value, AgenteNome: $('#aAg').value, TrocaPosto: $('#aTr').value, LinkCaptacao: $('#aLk').value.trim(), PerguntasCaptacao: $('#aPg').value };
     if ($('#aTm').value.trim()) dados.TeamsCaptacao = $('#aTm').value.trim();
     const j = await api('salvarPosto', { dados });
@@ -1033,7 +1057,7 @@ let VIG = null, AUDIO = null;
 function iniciarVigia() {
   pararVigia();
   // v1.12.0: frentista confere a cada 45 s ou mais; caixa/líder no tempo do posto (mínimo 15 s)
-  const base = (S.posto && S.posto.AtualizarSeg) || 60, seg = (S.user || {}).Perfil === 'FRENTISTA' ? Math.max(45, base) : Math.max(15, base);
+  const base = (S.posto && S.posto.AtualizarSeg) || 60, seg = (S.user || {}).Perfil === 'FRENTISTA' ? Math.max(20, base) : Math.max(15, base);
   VIG = { t: setInterval(vigiar, seg * 1000), ver: '', mudou: null, msg: null, enviadas: null, ultEnv: null, status: null };
   const v0 = VIG; setTimeout(() => { if (VIG === v0) vigiar(true); }, 2500);   // 1.15.0: deixa a 1ª tela carregar antes
 }
@@ -1057,7 +1081,7 @@ async function vigiar(primeira) {
   if (j.mesmo) return; // nada mudou no posto desde a última conferência (resposta rápida do servidor)
   if (VIG && j.ver) VIG.ver = j.ver;
   const V0 = VIG; if (!V0) return;
-  if (j.ultimaMsg && V0.msg !== null && j.ultimaMsg.Id !== V0.msg) avisar('Mensagem de ' + j.ultimaMsg.DeNome, j.ultimaMsg.Texto, 'Mensagem');
+  if (j.ultimaMsg && V0.msg !== null && j.ultimaMsg.Id !== V0.msg && !(S.tela === 'chat' && !document.hidden)) avisar('Mensagem de ' + j.ultimaMsg.DeNome, j.ultimaMsg.Texto, 'Mensagem');
   V0.msg = j.ultimaMsg ? j.ultimaMsg.Id : (V0.msg || '');
   if (nivel() >= 2 && V0.ultEnv !== null && j.ultimaEnviada && j.ultimaEnviada !== V0.ultEnv && j.enviadas >= (V0.enviadas || 0)) avisar('Nova comanda', j.enviadas + ' aguardando', 'Comanda');
   V0.ultEnv = j.ultimaEnviada; V0.enviadas = j.enviadas;
@@ -1070,7 +1094,7 @@ async function vigiar(primeira) {
   if (S.tela === 'abast' && j.abastAssin !== V0.abast && V0.abast !== undefined && !document.querySelector('.modal-fundo')) telaAbast().catch(() => {});
   V0.abast = j.abastAssin;
   V0.mudou = j.mudou;
-  if (S.tela === 'chat' && j.ultimaMsg && !primeira && !(document.activeElement && document.activeElement.id === 'mTx')) telaChat().catch(() => {});
+  if (S.tela === 'chat' && j.ultimaMsg && !primeira && CHATV.atualiza) await CHATV.atualiza().catch(() => {});
 }
 async function mudancasFrentista(soGuardar) {
   try {
@@ -1261,7 +1285,7 @@ function porVendedorHtml(c) {
 /* ============ ADICIONAR NA COMANDA ENVIADA (comanda compartilhada) ============ */
 async function adicionarNaComanda(c) {
   const r = { ab: [], ar: [], pr: [], fotos: [] };
-  const p = await passo('Adicionar na comanda ' + nCmd(c.Numero), '<p>Acrescente seu abastecimento ou produto. Fica na mesma comanda, no seu nome.</p>', [['foto', '⛽ Foto da bomba', 'btn-oleo'], ['manual', '✍️ Digitar bico/litros'], ['scan', '📷 Produto (código de barras)']]);
+  const p = await passo('Adicionar na comanda ' + nCmd(c.Numero), '<p>Acrescente abastecimento ou produto. Fica na mesma comanda, no nome de <b>' + esc(S.user.Perfil === 'FRENTISTA' || c.Frentista === S.user.Login || (c.Donos || []).includes(S.user.Login) ? S.user.Nome : c.FrentistaNome) + '</b>.</p>', [['foto', '⛽ Foto da bomba', 'btn-oleo'], ['manual', '✍️ Digitar bico/litros'], ['scan', '📷 Produto (código de barras)']]);
   if (!p) return;
   if (p.v === 'scan') {
     const cod = await escanear(); if (!cod) return; const pr = S.prodBar[cod] || S.produtos.find(x => x.Codigo === cod); if (!pr) return toast('Código não cadastrado.', 'erro');
@@ -1275,7 +1299,7 @@ async function adicionarNaComanda(c) {
     if (b.tipo === 'ARLA') r.ar.push({ tipo: 'BICO', bico: b.bico, produto: b.produto, qtd: d.dados.aL, valor: d.dados.aV }); else r.ab.push({ bico: b.bico, produto: b.produto, litros: d.dados.aL, valor: d.dados.aV });
     if (mini) r.fotos.push({ tipo: 'BOMBA', dados: mini });
   }
-  try { await api('adicionarItens', { id: c.Id, dados: { abastecimentos: r.ab, arla: r.ar, produtos: r.pr, fotos: r.fotos } }); toast('Adicionado na comanda ' + nCmd(c.Numero) + '.'); telaStatus(); } catch (e) { toast(e.message, 'erro'); }
+  try { const j = await api('adicionarItens', { id: c.Id, dados: { abastecimentos: r.ab, arla: r.ar, produtos: r.pr, fotos: r.fotos } }); toast('Adicionado na comanda ' + nCmd(c.Numero) + '.'); if (S.tela === 'fila') { S.atual = j.comanda; atualizarNaLista(j.comanda); desenharFila(); desenharDetalhe(j.comanda); } else telaStatus(); } catch (e) { toast(e.message, 'erro'); }
 }
 
 /* ============ ASSISTENTE "VIA FOTO" ============ */
@@ -1326,7 +1350,7 @@ async function assistenteFoto(r, guardar, fim) {
     const pr = S.prodBar[cod] || S.produtos.find(x => x.Codigo === cod);
     if (!pr) { toast('Código ' + cod + ' não está no cadastro.', 'erro'); continue; }
     const ok = precoValido(pr);
-    const c = await passo(pr.Nome, `<p class="peq">cód. ${esc(pr.Codigo)} ${ok ? '· ' + esc(brl(pr.Preco)) : ''}</p><div class="campos"><div class="campo"><label for="wQ">Quantidade</label><input id="wQ" inputmode="decimal" value="1"></div>${ok ? '' : '<div class="campo"><label for="wP">Preço un. (desatualizado – digite)</label><input id="wP" inputmode="decimal"></div>'}</div>`,
+    const c = await passo(pr.Nome, `<p class="peq">cód. ${esc(pr.Codigo)} ${ok ? '· <b>' + esc(brl(pr.Preco)) + '</b> <small>' + precoEmTxt(pr) + '</small>' : pr.Preco ? '· último preço ' + esc(brl(pr.Preco)) + ' <small class="preco-velho">⚠ ' + precoEmTxt(pr) + '</small>' : ''}</p><div class="campos"><div class="campo"><label for="wQ">Quantidade</label><input id="wQ" inputmode="decimal" value="1"></div>${ok ? '' : '<div class="campo"><label for="wP">Preço un. (desatualizado – digite)</label><input id="wP" inputmode="decimal"></div>'}</div>`,
       [['meu', 'É tudo meu', 'btn-oleo'], ['dividir', 'Dividir com outro vendedor']]);
     if (!c) continue;
     const q = num(c.dados.wQ) || 1, base = { codigo: pr.Codigo, nome: pr.Nome, barras: String(pr.Barras || '').split(/[;,\s]+/)[0] || '', preco: ok ? pr.Preco : (c.dados.wP || ''), precoEm: ok ? pr.PrecoEm : '', precoDigitado: !ok && !!c.dados.wP };

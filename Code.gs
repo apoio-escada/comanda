@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.16.0';
+const VERSAO_SERVIDOR = '1.17.0';   // 1.17.0 (27/12/2026): todos adicionam em qualquer comanda aberta do posto (Ajustes: AdicionarTodos)
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -12,7 +12,7 @@ const LINHAS_RECENTES = 4000; // comandas/mensagens lidas por clique (as mais no
 const ABAS = {
   Config: ['Chave', 'Valor'],
   Postos: ['Codigo', 'Nome', 'Ativo', 'Bicos', 'BicosArla', 'AlertaAmareloMin', 'AlertaVermelhoMin', 'ImprimirModo', 'ImprimirDestino', 'AgenteNome', 'TrocaPosto',
-    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda', 'ParciaisPosto', 'EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente', 'LiderComanda'],
+    'ImpressaoFormato', 'AtualizarSeg', 'PrecoValidadeHoras', 'SomAviso', 'ToleranciaEscalaMin', 'MaxRascunhos', 'TeamsCaptacao', 'LinkCaptacao', 'PerguntasCaptacao', 'CupomObrigatorio', 'Precos', 'PrecosEm', 'PrecosPor', 'PixFormas', 'PixMensagem', 'BicosCad', 'ModoComanda', 'ParciaisPosto', 'EmailCodFrentista', 'EmailCodCaixa', 'EmailCodLider', 'EmailCodGerente', 'LiderComanda', 'AdicionarTodos'],
   Usuarios: ['Login', 'Nome', 'Perfil', 'Funcao', 'Posto', 'Hash', 'Sal', 'Ativo', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'CriadoEm', 'UltimoAcesso', 'HoraInicio', 'HoraFim', 'Folgas', 'Escalas', 'Email', 'Origem'],
   Sessoes: ['Token', 'Login', 'Expira', 'Criada', 'AcessoId'],
   Comandas: ['Id', 'IdLocal', 'Numero', 'Posto', 'Data', 'CriadoEm', 'Frentista', 'FrentistaNome', 'Placa', 'Km', 'Motorista', 'Empresa', 'Abastecimentos', 'Arla', 'Produtos', 'Obs', 'ObsExtras', 'Sugestao', 'ClienteCodigo', 'ClienteNome', 'ClienteConfirmado', 'Status', 'CaixaLogin', 'CaixaNome', 'AtendimentoEm', 'ConcluidaEm', 'Cupom', 'Historico', 'Copias', 'Impressa', 'ImpressaEm', 'AtualizadoEm', 'ForaHorario', 'Fotos', 'Donos'],
@@ -416,8 +416,8 @@ function aba_(nome) {
   }
   // 1.15.0: confere se faltam colunas só a cada 6 h (antes: 2 leituras do cabeçalho em todo pedido)
   if (cab) {
-    if (!MEMO_.hdr) { try { MEMO_.hdr = CacheService.getScriptCache().getAll(Object.keys(ABAS).map(n => 'hdr_' + n)) || {}; } catch (e) { MEMO_.hdr = {}; } }
-    if (!MEMO_.hdr['hdr_' + nome]) {
+    if (!MEMO_.hdr) { try { MEMO_.hdr = CacheService.getScriptCache().getAll(Object.keys(ABAS).map(n => 'hdr17_' + n)) || {}; } catch (e) { MEMO_.hdr = {}; } }
+    if (!MEMO_.hdr['hdr17_' + nome]) {
       const atual = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
       const faltam = cab.filter(c => atual.indexOf(c) < 0);
       if (faltam.length) {
@@ -425,8 +425,8 @@ function aba_(nome) {
         sh.getRange(1, ini, 1, faltam.length).setValues([faltam]);
         MEMO_.cab[nome] = null; inval_(nome);
       } else MEMO_.cab[nome] = MEMO_.cab[nome] || atual;
-      try { CacheService.getScriptCache().put('hdr_' + nome, '1', 21600); } catch (e) { }
-      MEMO_.hdr['hdr_' + nome] = '1';
+      try { CacheService.getScriptCache().put('hdr17_' + nome, '1', 21600); } catch (e) { }
+      MEMO_.hdr['hdr17_' + nome] = '1';
     }
   }
   MEMO_.sh[nome] = sh;
@@ -703,7 +703,7 @@ function pubPosto_(p) {
     MaxRascunhos: Math.min(4, Math.max(1, +p.MaxRascunhos || 2)), LinkCaptacao: p.LinkCaptacao || '', TemTeamsCaptacao: !!p.TeamsCaptacao,
     PerguntasCaptacao: String(p.PerguntasCaptacao || PERGUNTAS_PADRAO).split(/\n+/).map(x => x.trim()).filter(Boolean),
     CupomObrigatorio: p.CupomObrigatorio === 'SIM', Precos: Array.isArray(p.Precos) ? p.Precos : jp_(p.Precos, []), PrecosEm: p.PrecosEm || '', PrecosPor: p.PrecosPor || '',
-    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || '', ModoComanda: ['FOTO', 'MANUAL'].indexOf(p.ModoComanda) >= 0 ? p.ModoComanda : 'AMBOS', LiderComanda: p.LiderComanda !== 'NAO'
+    PixFormas: p.PixFormas || '', PixMensagem: p.PixMensagem || '', ModoComanda: ['FOTO', 'MANUAL'].indexOf(p.ModoComanda) >= 0 ? p.ModoComanda : 'AMBOS', LiderComanda: p.LiderComanda !== 'NAO', AdicionarTodos: p.AdicionarTodos !== 'NAO'
   };
 }
 function doPosto_(lista, cod) { return String(lista || '').trim() === '' || String(lista).split(',').map(s => s.trim()).indexOf(cod) >= 0 || String(lista).trim() === '*'; }
@@ -857,8 +857,12 @@ function pubComanda_(c, u) {
 }
 function minhas_(u, posto) {
   const dia = hoje_(), lim = somaMin_(agora_(), -3 * 24 * 60).slice(0, 10);
-  const l = ler_('Comandas', LINHAS_RECENTES).filter(k => k.Posto === posto.Codigo && ehDono_(k, u) && (k.Data === dia || (k.Data >= lim && ABERTOS.indexOf(k.Status) >= 0)));
-  return { ok: true, lista: l.reverse().map(k => pubComanda_(k, u)), posto: pubPosto_(posto) };
+  const todas = ler_('Comandas', LINHAS_RECENTES).filter(k => k.Posto === posto.Codigo && (k.Data === dia || (k.Data >= lim && ABERTOS.indexOf(k.Status) >= 0)));
+  const l = todas.filter(k => ehDono_(k, u));
+  // 1.17.0: abertas dos colegas, só o necessário para achar a comanda e adicionar (sem cliente, valores nem observações)
+  const abertas = posto.AdicionarTodos === 'NAO' ? [] : todas.filter(k => !ehDono_(k, u) && ABERTOS.indexOf(k.Status) >= 0).reverse().slice(0, 60).map(k => ({ Id: k.Id, Numero: k.Numero, Placa: k.Placa, Status: k.Status, CriadoEm: k.CriadoEm, Data: k.Data, Frentista: k.Frentista, FrentistaNome: k.FrentistaNome,
+    bicos: (k.Abastecimentos || []).concat((k.Arla || []).filter(a => a.tipo === 'BICO')).map(a => a.bico).filter((b, i, x) => b && x.indexOf(b) === i), itens: (k.Abastecimentos || []).length + (k.Arla || []).length + (k.Produtos || []).length }));
+  return { ok: true, lista: l.reverse().map(k => pubComanda_(k, u)), abertas: abertas, posto: pubPosto_(posto) };
 }
 function acharComanda_(id) { return ler_('Comandas', LINHAS_RECENTES * 3).find(k => k.Id === id); }
 function obsExtra_(u, posto, req) {
@@ -1088,7 +1092,7 @@ function adicionarItens_(u, posto, req) {
   return comTrava_(() => {
     const c = acharComanda_(req.id);
     if (!c || c.Posto !== posto.Codigo) return { erro: 'Comanda não encontrada.' };
-    if (u.Perfil === 'FRENTISTA' && !ehDono_(c, u)) return { erro: 'Esta comanda não é sua.' };
+    if (u.Perfil === 'FRENTISTA' && !ehDono_(c, u) && posto.AdicionarTodos === 'NAO') return { erro: 'Esta comanda não é sua.' };
     if (c.Status === 'CONCLUIDA' || c.Status === 'CANCELADA') return { erro: 'Comanda já ' + c.Status.toLowerCase() + '.' };
     const eq = {}; ler_('Usuarios').forEach(x => { eq[x.Login] = x.Nome; });
     const vend = u.Perfil === 'FRENTISTA' || ehDono_(c, u) ? u.Login : '';
@@ -1101,6 +1105,8 @@ function adicionarItens_(u, posto, req) {
     c.Historico.push({ h: ag, u: u.Nome, e: 'Itens adicionados (' + (it.ab.length + it.ar.length + it.pr.length) + ')' });
     c.AtualizadoEm = ag;
     gravar_('Comandas', c);
+    // o caixa pode já ter copiado os itens: avisa
+    if (u.Perfil !== 'CAIXA' && c.Status !== 'ENVIADA') novaMensagem_(u, posto.Codigo, 'CAIXA', 'Entrou item novo na comanda #' + c.Numero + (c.Placa ? ' (' + c.Placa + ')' : '') + '. Confira antes de concluir.', c);
     return { ok: true, comanda: pubComanda_(c, u) };
   });
 }
@@ -1335,6 +1341,7 @@ function salvarPosto_(u, posto, req) {
     if (['RESUMIDA', 'COMPLETA'].indexOf(d.ImpressaoFormato) >= 0) p.ImpressaoFormato = d.ImpressaoFormato;
     if (['AMBOS', 'BIPE', 'FALA', 'NAO'].indexOf(d.SomAviso) >= 0) p.SomAviso = d.SomAviso;
     if (['FOTO', 'MANUAL', 'AMBOS'].indexOf(d.ModoComanda) >= 0) p.ModoComanda = d.ModoComanda;
+    if ('AdicionarTodos' in d) p.AdicionarTodos = d.AdicionarTodos === 'NAO' ? 'NAO' : 'SIM';
     if ('LiderComanda' in d) p.LiderComanda = d.LiderComanda === 'NAO' ? 'NAO' : 'SIM';
     if ('CupomObrigatorio' in d) p.CupomObrigatorio = d.CupomObrigatorio === 'SIM' ? 'SIM' : 'NAO';
     if (['NAO', 'AO_ENVIAR', 'AO_ABRIR'].indexOf(d.ImprimirModo) >= 0) p.ImprimirModo = d.ImprimirModo;

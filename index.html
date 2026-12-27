@@ -40,6 +40,8 @@ p{margin:.3em 0 .7em}
 .topo-btn{background:none;border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:8px;padding:.35rem .6rem;cursor:pointer;margin-left:auto}
 main#v{max-width:860px;margin:0 auto;padding:1rem .9rem 2rem}
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--cinza);border-top:3px solid var(--amarelo);display:flex;padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (max-width:640px){.topo{gap:.4rem}.topo .marca{flex:0 1 auto;min-width:0}.topo .marca .txt{min-width:0;overflow:hidden}.topo .marca .txt>*{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:normal;text-align:left}.topo>button:not(.marca),.topo>.topo-btn{flex:0 0 auto;white-space:nowrap}.nav:has(button:nth-child(7)) button{flex:1 1 auto;padding-left:1px;padding-right:1px;font-size:clamp(.58rem,2.65vw,.8rem)}}
+.preco-velho{color:#9A5B00}
 .nav:empty{display:none}
 .nav button{flex:1;position:relative;background:none;border:0;padding:.5rem 0 .45rem;display:flex;flex-direction:column;align-items:center;gap:.1rem;color:#fff;opacity:.8;font-size:.8rem;cursor:pointer;border-top:3px solid transparent;margin-top:-3px}
 .nav .ic{font-size:1.3rem;line-height:1}
@@ -212,7 +214,7 @@ tr.destaque{background:var(--alerta-claro)}
 <div id="toasts" aria-live="polite"></div>
 <script src="config.js?v=3"></script>
 <script src="../parciais-venda/login-unico.js?v=1.0.0"></script>
-<script src="app.js?v=1.17.0"></script>
+<script src="app.js?v=1.18.0"></script>
 <script>iniciarApp();</script>
 </body>
 </html>
