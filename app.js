@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.18.1'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.18.2'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -941,7 +941,7 @@ async function ajUsuarios(jaSinc) {
   const l = j.lista.sort((a, b) => ord[a.Perfil] - ord[b.Perfil] || a.Nome.localeCompare(b.Nome));
   const c = j.cfg, ger = nivel() >= 4;
   const escTxt = u => { const e = escalaNoDia(u, hojeD); return (e && e.tipo !== 'diario' ? esc(nomeEscala(e.tipo)) + ' · ' : '') + (u.HoraInicio ? esc(u.HoraInicio + '–' + u.HoraFim) : '') + (u.Folgas ? '<br>folga ' + esc(u.Folgas) : '') + (u.Ativo !== 'NAO' && !u.TrabalhaHoje ? ' <span class="selo">folga hoje</span>' : ''); };
-  $('#aj').innerHTML = `<div class="bloco"><div class="cab"><h2>Usuários</h2><span>${c.ParciaisPlanilha ? '<button class="btn btn-peq" id="uSinc">⟳ Atualizar do Parciais</button> ' : ''}<button class="btn btn-oleo btn-peq" id="uNovo">+ Novo</button></span></div>
+  $('#aj').innerHTML = `<div class="aviso">👥 <b>Quem entra na Comanda agora se define no Parciais</b> (Ajustes › Central de usuários): acesso, perfil e senha. Aqui ficam só a escala e os e-mails. <a href="../parciais-venda/#ajustes">Abrir a central</a></div><div class="bloco"><div class="cab"><h2>Usuários</h2><span>${c.ParciaisPlanilha ? '<button class="btn btn-peq" id="uSinc">⟳ Atualizar do Parciais</button> ' : ''}<button class="btn btn-oleo btn-peq" id="uNovo">+ Novo</button></span></div>
     ${c.ParciaisPlanilha ? `<p class="suave peq">Base de colaboradores: app Parciais (posto ${esc(c.ParciaisPosto || S.posto.Codigo)}) · última atualização ${c.UltimaSinc ? dataBR(c.UltimaSinc) + ' ' + hora(c.UltimaSinc) : 'nunca'}. Nome, horário e escala de quem veio do Parciais são atualizados de lá.</p>` : '<p class="suave peq">Ligue a planilha do Parciais abaixo para trazer colaboradores, horários e escalas de lá.</p>'}
     <div class="rolar"><table class="tab"><thead><tr><th>Login</th><th>Nome</th><th>Perfil</th><th>Escala</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
     ${l.map((u, i) => `<tr><td>${esc(u.Login)}</td><td>${esc(u.Nome)}${u.Origem === 'PARCIAIS' ? ' <span class="selo peq" title="Vem do app Parciais">Parciais</span>' : ''}</td><td>${esc(NOME_PERFIL[u.Perfil])}${u.Funcao ? ' ' + esc(u.Funcao.toLowerCase()) : ''}</td><td class="peq">${escTxt(u)}</td><td>${u.Ativo === 'NAO' ? '<span class="selo">inativo</span>' : u.Bloqueado ? '<span class="selo alerta">bloqueado</span>' : u.SemSenha ? '<span class="selo oleo" title="Cria a senha pelo código no e-mail">sem senha</span>' : u.TrocarSenha === 'SIM' ? '<span class="selo oleo">1º acesso</span>' : '<span class="selo ok">ativo</span>'}</td><td class="peq">${u.UltimoAcesso ? dataBR(u.UltimoAcesso) + ' ' + hora(u.UltimoAcesso) : ''}</td><td><button class="btn btn-peq" data-u="${i}">Editar</button></td></tr>`).join('')}</tbody></table></div>
@@ -1527,7 +1527,7 @@ async function meusDaCasa() {
 /* 1.16.0: dentro do painel do Banho a tela ocupa a largura toda, avisa quantas comandas esperam e Esc minimiza */
 const EMBUTIDO = window.self !== window.top;
 const aoPainel = m => { if (EMBUTIDO) try { window.parent.postMessage(m, location.origin); } catch (e) { } };
-window.CREDITO_DENTRO = true; window.APP_DATA = '27/12/2026';   // data desta versão: mudar junto com VERSAO
+window.CREDITO_DENTRO = true; window.APP_DATA = '28/12/2026';   // data desta versão: mudar junto com VERSAO
 //   // "Desenvolvido por J.Magno" aparece também na janela do Banho
 if (EMBUTIDO) { document.documentElement.classList.add('embutido'); document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('.modal-fundo')) aoPainel({ pich: 'minimizar' }); }, true); }
 /* ============ INÍCIO ============ */
