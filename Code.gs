@@ -3,7 +3,7 @@
  * Conta apoio.escadabr · App da Web: executar como Eu · acesso Qualquer pessoa.
  * Primeira instalação: rode configurarPlanilha() no editor e veja a senha inicial do admin no "Registro de execução".
  */
-const VERSAO_SERVIDOR = '1.17.1';   // 1.17.1: produtos e preços seguem sozinhos o último relatório do Parciais. 1.17.0 (27/12/2026): todos adicionam em qualquer comanda aberta do posto (Ajustes: AdicionarTodos)
+const VERSAO_SERVIDOR = '1.18.0';   // 1.18.0 (28/12/2026): acesso e perfil pela central de usuários do Parciais. 1.17.1: produtos e preços seguem sozinhos o último relatório do Parciais. 1.17.0 (27/12/2026): todos adicionam em qualquer comanda aberta do posto (Ajustes: AdicionarTodos)
 const TZ_PADRAO = 'America/Recife';
 const SESSAO_HORAS = 14;
 const MAX_ERROS = 5, BLOQUEIO_MIN = 15;
@@ -334,6 +334,7 @@ function sincronizarParciais_(u, posto, req) {
     const pega = re => { const k = Object.keys(r).find(c => c[0] === '_' && re.test(c.slice(1))); return k ? String(r[k]).trim() : ''; };
     return { login: pega(/^codigo$/), nome: pega(/^nome/), papel: pega(/^(papel|perfil|tipo|funcao)$/), posto: pega(/^posto/), ativo: pega(/^ativo/), email: pega(/^e ?mail/) };
   }).filter(x => x.login && (!x.posto || x.posto.toUpperCase() === pcod.toUpperCase() || x.posto === '*') && /lider|gerente|triagem/.test(norm_(x.papel)));
+  const acC = pc.rec && pc.rec.central === false ? {} : (pc.acessoApps || {}), perfC = (cod, pf) => pf === 'GERENTE' ? pf : ((acC[String(cod).trim().toLowerCase()] || {}).comanda || pf);   // 1.18.0: nível da central
   const res = { ok: true, criados: 0, atualizados: 0, desativados: 0, semSenha: 0, posto: pcod, colaboradores: colabs.length, usuariosParciais: us.length };
   comTrava_(() => {
     const todos = ler_('Usuarios');
@@ -358,10 +359,10 @@ function sincronizarParciais_(u, posto, req) {
       else if (antes !== JSON.stringify([x.Nome, x.HoraInicio, x.HoraFim, x.Escalas, x.Ativo, x.Funcao])) { res.atualizados++; if (x.Ativo === 'NAO') res.desativados++; gravar_('Usuarios', x); }
       if (!x.Hash && x.Ativo !== 'NAO') res.semSenha++;
     };
-    us.forEach(x => aplicar(x.login, { nome: x.nome, ativo: !/^(nao|não|false|0)$/i.test(x.ativo), funcao: x.papel, email: x.email }, perfilDaFuncao_(x.papel)));
+    us.forEach(x => aplicar(x.login, { nome: x.nome, ativo: !/^(nao|não|false|0)$/i.test(x.ativo), funcao: x.papel, email: x.email }, perfC(x.login, perfilDaFuncao_(x.papel))));
     colabs.forEach(k => {
       const esc = Array.isArray(k.escalas) && k.escalas.length ? k.escalas : [{ desde: '', tipo: k.escala || 'diario', base: '' }];
-      aplicar(String(k.cod).trim(), { nome: k.nome, ini: k.ini || '', fim: k.fim || '', escalas: esc, ativo: k.ativo !== false, funcao: k.funcao || '' }, perfilDaFuncao_(k.funcao));
+      aplicar(String(k.cod).trim(), { nome: k.nome, ini: k.ini || '', fim: k.fim || '', escalas: esc, ativo: k.ativo !== false, funcao: k.funcao || '' }, perfC(k.cod, perfilDaFuncao_(k.funcao)));
     });
     setConfig_('PARCIAIS_SINC_' + posto.Codigo, agora_());
   });
@@ -603,11 +604,11 @@ function usuarioLU_(p) {
   const perfil = p.perfis && p.perfis.comanda; if (!perfil) return null;
   const cod = String(p.codigo).toLowerCase();
   let u = ler_('Usuarios').find(x => String(x.Login).toLowerCase() === cod);
-  const precisa = !u || (u.Origem === 'PARCIAIS' && (u.Perfil !== perfil || u.Ativo === 'NAO' || u.Nome !== p.nome)) || u.TrocarSenha === 'SIM';
+  const precisa = !u || ((u.Origem === 'PARCIAIS' || (p.apps && p.apps.comanda)) && (u.Perfil !== perfil || u.Ativo === 'NAO' || u.Nome !== p.nome)) || u.TrocarSenha === 'SIM';
   if (precisa) comTrava_(() => {
     u = ler_('Usuarios').find(x => String(x.Login).toLowerCase() === cod);
     if (!u) { u = { Login: p.codigo, Nome: txt_(p.nome, 80), Perfil: perfil, Posto: postoDoParciais_(p.posto), Ativo: 'SIM', TrocarSenha: 'NAO', Erros: '0', CriadoEm: agora_(), Origem: 'PARCIAIS', Hash: '', Sal: '' }; gravar_('Usuarios', u); log_(u.Login, 'USUARIO_CRIADO', 'login único · ' + perfil); return; }
-    if (u.Origem === 'PARCIAIS') { u.Perfil = perfil; u.Ativo = 'SIM'; u.Nome = txt_(p.nome, 80); }
+    if (u.Origem === 'PARCIAIS' || (p.apps && p.apps.comanda)) { u.Perfil = perfil; u.Ativo = 'SIM'; u.Nome = txt_(p.nome, 80); }
     u.TrocarSenha = 'NAO'; gravar_('Usuarios', u);
   });
   if (u.Ativo === 'NAO') return null;
@@ -627,7 +628,7 @@ function sessao_(token) {
   if (String(token).charAt(0) === 'U') {
     const u = usuarioLU_(luSessao_(token)); if (!u) return null;
     try { if (!c.get('luac_' + token)) { const idA = uuid_(); c.put('luac_' + token, idA, 21600); gravar_('Acessos', { Id: idA, Login: u.Login, Nome: u.Nome, Perfil: u.Perfil, Posto: u.Posto, Inicio: agora_(), UltimoSinal: agora_(), Aparelho: 'login único' }); } } catch (e) { }
-    try { c.put(k, JSON.stringify({ exp: '9999', u: u }), 1800); } catch (e) { }   // 1.14.0: 30 min (antes 2 min)
+    try { c.put(k, JSON.stringify({ exp: '9999', u: u }), 600); } catch (e) { }   // 1.18.0: 10 min (antes 30), para o acesso da central valer logo
     return u;
   }
   const s = ler_('Sessoes', 3000).find(x => x.Token === token);
@@ -1806,7 +1807,7 @@ function luPlanilha_() { const id = config_().PARCIAIS_PLANILHA_ID || '1mhCKpclu
  * ao trocar a senha ou quando o colaborador é desativado.
  * Frentista, caixa e trocador: PIN de 4 números. Líder, gerente, triagem e admin: senha de 6 ou mais.
  */
-const LU_VERSAO = '1.0.0';
+const LU_VERSAO = '1.1.0';
 const LU_ABAS = {
   LoginSenhas: ['Codigo', 'Nome', 'Posto', 'Alg', 'Sal', 'Hash', 'Extra', 'TrocarSenha', 'Erros', 'BloqueadoAte', 'Apelidos', 'AlteradoEm', 'Ativo'],
   LoginSessoes: ['Token', 'Codigo', 'Pessoa', 'Criada', 'UltimoUso', 'App', 'Aparelho']
@@ -1857,11 +1858,11 @@ function luLinhasParciais_(nome) {
   const v = sh.getDataRange().getValues(); return { cab: v[0].map(function (c) { return String(c).trim(); }), rows: v.slice(1) };
 }
 function luCfgs_() {
-  const c = CacheService.getScriptCache(), em = c.get('lu_cfgs');
+  const c = CacheService.getScriptCache(), em = c.get('lu_cfgs2');
   if (em) { try { return JSON.parse(em); } catch (e) { } }
   const t = luLinhasParciais_('Config'), o = {};
-  t.rows.forEach(function (r) { try { const j = JSON.parse(r[1]); o[String(r[0])] = { nome: j.nome || '', colaboradores: (j.colaboradores || []).map(function (k) { return { cod: String(k.cod || '').trim(), nome: k.nome || '', funcao: k.funcao || '', lider: k.lider || '', ativo: k.ativo !== false }; }), emailCodigos: j.emailCodigos || {}, gerenteEmail: (j.destinos && j.destinos.gerente && j.destinos.gerente.email) || '' }; } catch (e) { } });
-  try { const s = JSON.stringify(o); if (s.length < 90000) c.put('lu_cfgs', s, 300); } catch (e) { }
+  t.rows.forEach(function (r) { try { const j = JSON.parse(r[1]); o[String(r[0])] = { nome: j.nome || '', colaboradores: (j.colaboradores || []).map(function (k) { return { cod: String(k.cod || '').trim(), nome: k.nome || '', funcao: k.funcao || '', lider: k.lider || '', ativo: k.ativo !== false }; }), emailCodigos: j.emailCodigos || {}, central: !(j.rec && j.rec.central === false), acesso: j.acessoApps || {}, gerenteEmail: (j.destinos && j.destinos.gerente && j.destinos.gerente.email) || '' }; } catch (e) { } });
+  try { const s = JSON.stringify(o); if (s.length < 90000) c.put('lu_cfgs2', s, 300); } catch (e) { }
   return o;
 }
 function luUsuariosParciais_() {
@@ -1871,13 +1872,26 @@ function luUsuariosParciais_() {
 /** Perfil de cada app a partir do papel (Usuarios do Parciais) e da função (colaboradores). */
 function luPerfis_(papel, funcao) {
   const f = luNorm_(funcao);
-  if (papel === 'admin') return { parciais: 'admin', comanda: 'ADMIN', troca: 'ADMIN', encerrante: 'admin' };
-  if (papel === 'gerente' || /gerente/.test(f)) return { parciais: papel === 'gerente' ? 'gerente' : 'pista', comanda: 'GERENTE', troca: 'GERENTE', encerrante: 'gerente' };
-  if (papel === 'lider' || /lider|chefe|supervisor|encarregad/.test(f)) return { parciais: papel === 'lider' ? 'lider' : 'pista', comanda: 'LIDER', troca: 'IMPORTACAO', encerrante: 'lider' };
-  if (papel === 'triagem' || /triagem/.test(f)) return { parciais: papel === 'triagem' ? 'triagem' : 'pista', comanda: 'CAIXA', troca: 'IMPORTACAO', encerrante: '' };
+  if (papel === 'admin') return { parciais: 'admin', comanda: 'ADMIN', troca: 'ADMIN', encerrante: 'admin', recolha: 'sim' };
+  if (papel === 'auditoria' || papel === 'financeiro') return { parciais: papel, comanda: '', troca: '', encerrante: '', recolha: 'sim' };   // 1.15.0: escritório (login pelo e-mail)
+  if (papel === 'gerente' || /gerente/.test(f)) return { parciais: papel === 'gerente' ? 'gerente' : 'pista', comanda: 'GERENTE', troca: 'GERENTE', encerrante: 'gerente', recolha: 'sim' };
+  if (papel === 'lider' || /lider|chefe|supervisor|encarregad/.test(f)) return { parciais: papel === 'lider' ? 'lider' : 'pista', comanda: 'LIDER', troca: 'IMPORTACAO', encerrante: 'lider', recolha: 'sim' };
+  if (papel === 'triagem' || /triagem/.test(f)) return { parciais: papel === 'triagem' ? 'triagem' : 'pista', comanda: 'CAIXA', troca: 'IMPORTACAO', encerrante: '', recolha: 'sim' };
   if (/caixa/.test(f)) return { parciais: 'pista', comanda: 'CAIXA', troca: 'CAIXA', encerrante: '' };
   if (/troca|lubrific/.test(f)) return { parciais: 'pista', comanda: 'FRENTISTA', troca: 'TROCADOR', encerrante: '' };
   return { parciais: 'pista', comanda: 'FRENTISTA', troca: '', encerrante: '' };
+}
+/* Login único 1.1.0 (28/12/2026) – CENTRAL DE USUÁRIOS (Parciais › Ajustes). Cada pessoa segue a função dela; o gerente pode liberar, mudar o nível ou bloquear app por app.
+ * Fica no cadastro do posto: cfg.acessoApps = { codigo: { comanda:'CAIXA', troca:'' (bloqueado) … } }. Sem a chave = padrão da função. cfg.rec.central = false desliga.
+ * Gerente e administrador não entram na regra. GERENTE e ADMIN nunca são dados por aqui (vêm do cadastro). p.base = perfil da função, antes da regra. */
+const LU_NIVEIS = { comanda: ['FRENTISTA', 'CAIXA', 'LIDER'], troca: ['TROCADOR', 'CAIXA', 'IMPORTACAO'], encerrante: ['lider'], recolha: ['sim'], relatorios: ['sim'], pdv: ['sim'] };
+function luAcesso_(p, cfg) {
+  p.base = p.perfis.comanda; p.baseT = p.perfis.troca;
+  if (!cfg || !cfg.central || p.admin || p.papel === 'gerente' || p.perfis.comanda === 'GERENTE') return p;
+  const a = (cfg.acesso || {})[String(p.codigo).toLowerCase()]; if (!a) return p;
+  const n = {}; Object.keys(LU_NIVEIS).forEach(function (k) { if (typeof a[k] === 'string' && (a[k] === '' || LU_NIVEIS[k].indexOf(a[k]) >= 0)) { p.perfis[k] = a[k]; n[k] = a[k]; } });
+  if (Object.keys(n).length) p.apps = n;
+  return p;
 }
 /** Devolve a pessoa do código, ou null se não existe/inativa. */
 function luPessoa_(codigo) {
@@ -1896,8 +1910,8 @@ function luPessoa_(codigo) {
     funcao: funcao, papel: papel, usuario: papel ? us.usuario : '', lider: (us && papel ? us.lider : '') || (col ? col.lider : ''), admin: false
   };
   p.perfis = luPerfis_(papel, funcao);
-  p.tipo = /^(gerente|lider|triagem)$/.test(papel) || /^(GERENTE|LIDER)$/.test(p.perfis.comanda) ? 'senha' : 'pin';
-  return p;
+  p.tipo = /^(gerente|lider|triagem|auditoria|financeiro)$/.test(papel) || /^(GERENTE|LIDER)$/.test(p.perfis.comanda) || /@/.test(p.codigo) ? 'senha' : 'pin';
+  return luAcesso_(p, cfgs[p.posto]);
 }
 function luRegraSenha_(tipo, nova) {
   nova = String(nova || '');
@@ -1952,7 +1966,7 @@ function luApagarSessoes_(filtro) {
 }
 /** Encerra as sessões de quem foi desativado no Parciais (o Parciais chama ao salvar o cadastro). */
 function luLimparInativos_() {
-  CacheService.getScriptCache().remove('lu_cfgs');
+  CacheService.getScriptCache().remove('lu_cfgs2');
   const vistos = {};
   return luApagarSessoes_(function (s) { if (s.Codigo === 'admin') return false; if (!(s.Codigo in vistos)) vistos[s.Codigo] = !!luPessoa_(s.Codigo); return !vistos[s.Codigo]; });
 }
