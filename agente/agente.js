@@ -1,4 +1,4 @@
-/* Agente impressor único – Postos Pichilau (v1.3.0)
+/* Agente impressor único – Postos Pichilau (v1.4.0)
  * Roda oculto no PC do posto. Pergunta ao servidor (Comanda - Servidor) se há impressões do posto e imprime:
  * HTML -> PDF (Edge headless) -> impressora (SumatraPDF, silencioso). Sem pacotes extras (Node 18+).
  * Configuração: config.json ao lado deste arquivo (criado pelo INSTALAR-AGENTE.bat).
@@ -14,9 +14,11 @@
  * v1.3.0: LIGAÇÃO COM O BANHO (servidor do próprio posto, sem Comanda): o painel/totem deste computador manda
  *         POST /ligar {app:'BANHO', url, token}. O agente informa as impressoras ao Banho (agente_registrar) e imprime
  *         o que for mandado para ele (agente_pendentes), na impressora escolhida em cada pedido. Assim o totem de
- *         qualquer computador vê e usa as impressoras de TODOS os computadores. */
+ *         qualquer computador vê e usa as impressoras de TODOS os computadores. * v1.4.0: FITA EM TEXTO: o PDF que chega com o texto junto (marca %PICHILAU-TEXTO no fim) sai com as letras do Windows,
+ *         sem virar imagem (o SumatraPDF borrava na térmica) e sem perder o fim: o que não couber na página continua na próxima.
+ *         Se der erro, imprime pelo SumatraPDF como antes. "textoDireto": false no config.json desliga. */
 const fs = require('fs'), path = require('path'), os = require('os'), { execFile } = require('child_process');
-const VERSAO = '1.3.1';
+const VERSAO = '1.4.0';
 const http = require('http');
 const crypto = require('crypto');
 const DIR = __dirname, ARQ_CFG = require('path').join(__dirname, 'config.json'), CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
@@ -82,13 +84,68 @@ async function buscarArquivo(job) {
   if (!r || !(r.pdf || r.png)) throw new Error('Arquivo não ficou pronto a tempo');
   return r;
 }
+// ---------------------------------------------------------------- v1.4.0: fita em texto
+const MARCA = '%PICHILAU-TEXTO:', FITA_CS = String.raw`using System; using System.IO; using System.Text; using System.Drawing; using System.Drawing.Text; using System.Drawing.Printing; using System.Globalization; using System.Collections.Generic;
+public class FitaTexto {
+  class It { public string T, F; public float X, Y, S, X2, Y2, W; public bool B, L; public float Topo { get { return L ? Y - W : Y - S * 0.95f; } } public float Pe { get { return L ? Y + W : Y + S * 0.28f; } } }
+  readonly List<List<It>> G = new List<List<It>>(); float x0 = 1e9f, x1 = 0, h = 0; public bool Folha; int gi = 0;
+  static float N(string s) { return float.Parse(s, CultureInfo.InvariantCulture); }
+  public FitaTexto(string arq) {
+    var L = new List<It>();
+    foreach (var l in File.ReadAllLines(arq, Encoding.UTF8)) { var c = l.Split('\t');
+      if (c[0] == "P") { h = N(c[2]); Folha = c[3] == "1"; }
+      else if (c[0] == "T") { L.Add(new It { X = N(c[1]), Y = N(c[2]), S = N(c[3]), B = c[4] == "1", W = N(c[5]), F = c[6], T = c[7] }); }
+      else if (c[0] == "L") { L.Add(new It { L = true, X = N(c[1]), Y = N(c[2]), X2 = N(c[3]), Y2 = N(c[4]), W = N(c[5]) }); } }
+    if (L.Count == 0) throw new Exception("fita sem texto");
+    foreach (var i in L) { x0 = Math.Min(x0, i.X); x1 = Math.Max(x1, i.L ? i.X2 : i.X + i.W); }
+    L.Sort((a, b) => a.Y.CompareTo(b.Y)); List<It> u = null; float y = -99;
+    foreach (var i in L) { if (u == null || i.Y - y > 1.2f) { u = new List<It>(); G.Add(u); y = i.Y; } u.Add(i); }
+  }
+  /* desenha uma pagina; devolve true se ainda falta. Nada se perde: o que nao couber na pagina da impressora vai para a proxima */
+  public bool Pagina(Graphics g) {
+    /* tudo em pontos da impressora: posicao e letra na mesma medida */
+    g.PageUnit = GraphicsUnit.Pixel; float q = g.DpiX / 72f, vw = g.VisibleClipBounds.Width / q, vh = g.VisibleClipBounds.Height / (g.DpiY / 72f); g.TextRenderingHint = TextRenderingHint.SingleBitPerPixelGridFit; float cw = x1 - x0, vao = 20, k = Math.Min(1f, (vw - 3) / cw); int cols = Folha ? Math.Max(1, (int)((vw + vao) / (cw + vao))) : 1;
+    var sf = new StringFormat(StringFormat.GenericTypographic); sf.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.NoClip | StringFormatFlags.MeasureTrailingSpaces;
+    for (int c = 0; c < cols && gi < G.Count; c++) { float topo = 1e9f; foreach (var i in G[gi]) topo = Math.Min(topo, i.Topo); topo -= 1; int ini = gi; float bx = 1.5f + c * (cw + vao);
+      while (gi < G.Count) { float pe = 0; foreach (var i in G[gi]) pe = Math.Max(pe, i.Pe); if (gi > ini && (pe - topo) * k > vh) break;
+        foreach (var i in G[gi]) { float x = (bx + (i.X - x0) * k) * q, y = (i.Y - topo) * k * q;
+          if (i.L) { using (var p = new Pen(Color.Black, i.W * k * q)) g.DrawLine(p, x, y, (bx + (i.X2 - x0) * k) * q, y); continue; }
+          var st = i.B ? FontStyle.Bold : FontStyle.Regular; float t = i.S * k * q; if (i.W > 0) using (var f0 = new Font(i.F, t, st, GraphicsUnit.Pixel)) { float m = g.MeasureString(i.T, f0, 100000, sf).Width; if (m > i.W * k * q * 1.04f) t *= Math.Max(0.8f, i.W * k * q / m); }
+          using (var f = new Font(i.F, t, st, GraphicsUnit.Pixel)) { float asc = f.Size * f.FontFamily.GetCellAscent(st) / f.FontFamily.GetEmHeight(st); g.DrawString(i.T, f, Brushes.Black, x, y - asc, sf); } }
+        gi++; } }
+    return gi < G.Count;
+  }
+  public static string Imprimir(string arq, string impressora, string titulo) {
+    var t = new FitaTexto(arq); int n = 0; var d = new PrintDocument(); d.PrintController = new StandardPrintController(); d.DocumentName = titulo;
+    if (!string.IsNullOrEmpty(impressora)) d.PrinterSettings.PrinterName = impressora; if (!d.PrinterSettings.IsValid) throw new Exception("impressora nao encontrada: " + impressora);
+    d.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0); if (!t.Folha) { try { d.DefaultPageSettings.PaperSize = new PaperSize("Fita", 315, (int)Math.Min(12800, Math.Ceiling((t.h + 24) / 0.72))); } catch (Exception) { } }
+    string inf = ""; d.PrintPage += (s, e) => { e.Graphics.PageUnit = GraphicsUnit.Pixel; var v = e.Graphics.VisibleClipBounds; n++; if (n == 1) inf = Math.Round(v.Width / e.Graphics.DpiX * 25.4) + "x" + Math.Round(v.Height / e.Graphics.DpiY * 25.4) + "mm " + e.Graphics.DpiX + "dpi"; e.HasMorePages = t.Pagina(e.Graphics) && n < 40; };
+    d.Print(); return "texto, " + n + " pagina(s), area " + inf;
+  }
+}
+`;
+const FITA_PS = "$ErrorActionPreference='Stop'\r\ntry { Add-Type -Path $args[0] -ReferencedAssemblies System.Drawing; [Console]::Out.Write([FitaTexto]::Imprimir($args[1], [IO.File]::ReadAllText($args[2], [Text.Encoding]::UTF8), 'Pichilau')) } catch { [Console]::Error.Write($_.Exception.ToString()); exit 1 }\r\n";
+/** Texto que veio junto do PDF → linhas simples para o FitaTexto. Devolve '' se não veio. */
+function textoDoPdf(buf) {
+  const i = buf.lastIndexOf(MARCA); if (i < 0) return '';
+  const j = JSON.parse(Buffer.from(buf.toString('latin1', i + MARCA.length).trim(), 'base64').toString('utf8')), n = v => { v = Number(v); if (!isFinite(v)) throw new Error('número inválido na fita'); return v.toFixed(3); }, s = t => String(t).replace(/[\t\r\n]/g, ' ');
+  return ['P\t' + n(j.w) + '\t' + n(j.h) + '\t' + (j.folha ? 1 : 0)].concat((j.itens || []).map(a => ['T', n(a[1]), n(a[2]), n(a[3]), a[5] ? 1 : 0, n(a[6]), s(a[4]), s(a[0])].join('\t')), (j.linhas || []).map(a => ['L'].concat(a.slice(0, 5).map(n)).join('\t'))).join('\n');
+}
+async function imprimirTexto(txt, base, imp) {
+  const cs = path.join(TMP, 'fita-' + VERSAO + '.cs'), ps = path.join(TMP, 'fita-' + VERSAO + '.ps1'), a = base + '.txt', b = base + '.imp';
+  fs.writeFileSync(cs, '\uFEFF' + FITA_CS); fs.writeFileSync(ps, FITA_PS); fs.writeFileSync(a, txt, 'utf8'); fs.writeFileSync(b, imp || '', 'utf8');
+  try { return await run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps, cs, a, b], 90000); } finally { for (const f of [a, b]) try { fs.unlinkSync(f); } catch (e) { } }
+}
 async function imprimir(job) {
-  if (!SUMATRA) throw new Error('SumatraPDF não encontrado');
   const base = path.join(TMP, String(job.Id || ('L' + Date.now() + Math.random().toString(36).slice(2, 6))).replace(/[^\w-]/g, '')), html = base + '.html', pdf = base + '.pdf';
   let h = String(job.Html || '');
   if (h.indexOf('BUSCAR:') === 0 || job.pdf || job.png) {
     const arq = job.pdf || job.png ? { pdf: job.pdf, png: job.png } : await buscarArquivo(job);
-    if (arq.pdf) { fs.writeFileSync(pdf, Buffer.from(arq.pdf, 'base64')); }
+    if (arq.pdf) {
+      const bp = Buffer.from(arq.pdf, 'base64');
+      if (CFG.textoDireto !== false) try { const tx = textoDoPdf(bp), im = job.Impressora || CFG.impressora || ''; if (tx) { log('Fita em texto:', await imprimirTexto(tx, base, im)); return im || padrao || 'padrão'; } } catch (e) { log('Fita em texto não saiu, vai pelo SumatraPDF:', e.message); }
+      fs.writeFileSync(pdf, bp);
+    }
     else {
       const png = Buffer.from(arq.png, 'base64'), t = tamanhoPng(png), larg = job.Formato === 'A4' ? 186 : 80;
       job.AlturaMm = t ? Math.ceil(larg * t.h / t.w) + 2 : job.AlturaMm;
@@ -102,6 +159,7 @@ async function imprimir(job) {
   fs.writeFileSync(html, h, 'utf8');
   await gerarPdf(html, pdf);
   }
+  if (!SUMATRA) throw new Error('SumatraPDF não encontrado');
   const imp = job.Impressora || CFG.impressora || '';
   const args = imp ? ['-print-to', imp] : ['-print-to-default'];
   await run(SUMATRA, args.concat(['-print-settings', job.Formato === 'A4' ? 'fit' : 'noscale', '-silent', pdf]), 90000);
