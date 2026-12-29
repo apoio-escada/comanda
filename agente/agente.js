@@ -1,4 +1,4 @@
-/* Agente impressor único – Postos Pichilau (v1.4.0)
+/* Agente impressor único – Postos Pichilau (v1.5.0)
  * Roda oculto no PC do posto. Pergunta ao servidor (Comanda - Servidor) se há impressões do posto e imprime:
  * HTML -> PDF (Edge headless) -> impressora (SumatraPDF, silencioso). Sem pacotes extras (Node 18+).
  * Configuração: config.json ao lado deste arquivo (criado pelo INSTALAR-AGENTE.bat).
@@ -16,9 +16,11 @@
  *         o que for mandado para ele (agente_pendentes), na impressora escolhida em cada pedido. Assim o totem de
  *         qualquer computador vê e usa as impressoras de TODOS os computadores. * v1.4.0: FITA EM TEXTO: o PDF que chega com o texto junto (marca %PICHILAU-TEXTO no fim) sai com as letras do Windows,
  *         sem virar imagem (o SumatraPDF borrava na térmica) e sem perder o fim: o que não couber na página continua na próxima.
- *         Se der erro, imprime pelo SumatraPDF como antes. "textoDireto": false no config.json desliga. */
+ *         Se der erro, imprime pelo SumatraPDF como antes. "textoDireto": false no config.json desliga.
+ * v1.5.0: pela ligação com o Banho também chegam documentos em HTML (O.S. da Troca de Óleo), em 80 mm ou A4, na impressora
+ *         escolhida. A página do documento não roda programa nem busca nada fora dela (Content-Security-Policy). */
 const fs = require('fs'), path = require('path'), os = require('os'), { execFile } = require('child_process');
-const VERSAO = '1.4.0';
+const VERSAO = '1.5.0';
 const http = require('http');
 const crypto = require('crypto');
 const DIR = __dirname, ARQ_CFG = require('path').join(__dirname, 'config.json'), CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
@@ -275,6 +277,9 @@ async function banhoApi(acao, dados) {
   return r.json();
 }
 let banhoCfgImp = {};
+/** Documento vindo de outro computador: só texto, desenho e estilo. Sem programa e sem buscar nada na rede ou no disco. */
+const CSP_DOC = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
+function soDocumento(h) { return String(h).replace(/^\s*(<!doctype[^>]*>)?\s*/i, '<!doctype html><meta charset="utf-8">' + CSP_DOC); }
 async function banhoRegistrar() {
   if (!CFG.banho || !CFG.banho.url) return;
   try {
@@ -297,10 +302,11 @@ async function banhoLaco() {
         try {
           if (!it.pdf) throw new Error('sem PDF');
           const a = await banhoApi('agente_imagem', { arquivo: it.pdf });
-          if (!a || !a.ok || !a.png) throw new Error((a && a.erro) || 'arquivo não veio');
+          if (!a || !a.ok || !(a.png || a.html)) throw new Error((a && a.erro) || 'arquivo não veio');
           const imp = it.impressora || (it.tipo === 'senha' ? banhoCfgImp.senha : (banhoCfgImp.fechamento || banhoCfgImp.senha)) || '';
           imprimindo = true;
-          const onde = await imprimir({ Id: 'B' + it.id, Titulo: it.tipo + ' ' + it.ref, App: 'BANHO', pdf: a.png, Formato: '80mm', Impressora: imp });
+          const onde = await imprimir(a.html ? { Id: 'B' + it.id, Titulo: a.titulo || it.ref, App: a.app || 'APP', Html: soDocumento(a.html), Formato: a.formato === 'A4' ? 'A4' : '80mm', AlturaMm: a.alturaMm, Impressora: it.impressora || '' }
+            : { Id: 'B' + it.id, Titulo: it.tipo + ' ' + it.ref, App: 'BANHO', pdf: a.png, Formato: '80mm', Impressora: imp });
           log('Impresso (Banho):', it.tipo, it.ref, '->', onde);
         } catch (e) { log('ERRO ao imprimir (Banho)', it.tipo, it.ref + ':', e.message); }
         finally { imprimindo = false; }
