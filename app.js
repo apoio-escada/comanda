@@ -1,5 +1,5 @@
 /* Comanda Eletrônica – app (frentista, caixa, líder, gerente). */
-const VERSAO = '1.18.2'; // ao mudar, trocar também o CACHE do sw.js
+const VERSAO = '1.18.3'; // ao mudar, trocar também o CACHE do sw.js
 const CFG = window.CONFIG || {};
 const S = { token: null, user: null, posto: null, postos: [], produtos: [], equipe: [], naoLidas: 0, tela: '', desloc: 0, filtro: 'abertas', atual: null, lista: [] };
 const $ = (s, el = document) => el.querySelector(s);
@@ -33,7 +33,8 @@ const NOME_PERFIL = { FRENTISTA: 'Frentista', CAIXA: 'Caixa', LIDER: 'Líder', G
 const STATUS = { ENVIADA: ['Enviada', 'azul'], EM_ATENDIMENTO: ['Em atendimento', 'oleo'], PENDENTE: ['Pendente', 'alerta'], CONCLUIDA: ['Concluída', 'ok'], CANCELADA: ['Cancelada', ''] };
 const ABERTOS = ['ENVIADA', 'EM_ATENDIMENTO', 'PENDENTE'];
 const selo = s => { const x = STATUS[s] || [s, '']; return `<span class="selo ${x[1]}">${esc(x[0])}</span>`; };
-const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
+const ls = (k, v) => { try { if (k === 'cmd_sessao' && window.LU && LU.painel) { if (v === undefined) return JSON.parse(sessionStorage.getItem(k) || 'null'); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); return; }   /* dentro do painel do Banho a sessão é só daquela aba */
+  if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
 const nCmd = n => '#' + String(n).padStart(3, '0');
 function corTempo(c) {
   if (!ABERTOS.includes(c.Status)) return '';
@@ -1527,7 +1528,7 @@ async function meusDaCasa() {
 /* 1.16.0: dentro do painel do Banho a tela ocupa a largura toda, avisa quantas comandas esperam e Esc minimiza */
 const EMBUTIDO = window.self !== window.top;
 const aoPainel = m => { if (EMBUTIDO) try { window.parent.postMessage(m, location.origin); } catch (e) { } };
-window.CREDITO_DENTRO = true; window.APP_DATA = '28/12/2026';   // data desta versão: mudar junto com VERSAO
+window.CREDITO_DENTRO = true; window.APP_DATA = '29/12/2026';   // data desta versão: mudar junto com VERSAO
 //   // "Desenvolvido por J.Magno" aparece também na janela do Banho
 if (EMBUTIDO) { document.documentElement.classList.add('embutido'); document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('.modal-fundo')) aoPainel({ pich: 'minimizar' }); }, true); }
 /* ============ INÍCIO ============ */
@@ -1538,7 +1539,6 @@ function iniciarApp() {
   LU.config({ app: 'comanda', nome: 'Comanda', servidor: CFG.SERVIDOR, aoSair: () => ls('cmd_sessao', null), aoMudar: x => { if (!x || x.tok !== S.token) location.reload(); } });
   const s = ls('cmd_sessao'), lu = LU.sessao();
   if (lu) { if (s && s.token === lu.tok) Object.assign(S, s); else { S.token = lu.tok; S.user = null; S.posto = null; S.postos = []; } iniciar(); }
-  else if (s && /^U/.test(s.token || '')) { Object.assign(S, s); iniciar(); }   // entrou pela aba Comanda do Banho
   else telaLogin();
   if ('serviceWorker' in navigator && !CFG.DEMO && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
