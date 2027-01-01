@@ -1,6 +1,6 @@
 /* Comanda – service worker. Ao publicar versão nova do app, troque o nome do cache. */
-const CACHE = 'comanda-v29';
-const ARQUIVOS = ['./', 'index.html', 'app.js', 'config.js', 'manifest.json', 'icone.svg', '../parciais-venda/login-unico.js?v=1.7.0'];
+const CACHE = 'comanda-v30';
+const ARQUIVOS = ['./', 'index.html', 'app.js', 'config.js', 'manifest.json', 'icone.svg', '../parciais-venda/login-unico.js?v=1.8.0'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
